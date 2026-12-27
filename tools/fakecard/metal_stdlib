@@ -1,0 +1,63 @@
+// Enough of Metal's language for ears/kernels.blood to be compiled as C++ and run on a processor.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <algorithm>
+#define kernel
+#define constant const
+#define device
+#define threadgroup
+#define thread
+typedef unsigned char uchar;
+typedef unsigned int uint;
+typedef unsigned short ushort;
+typedef _Float16 half;
+struct uint3 { uint x, y, z; };
+extern thread_local uint lane_now, group_now;
+void pause_here();
+float gathered(float v, bool sum);
+namespace metal {
+using std::min; using std::max;
+inline float exp(float x) { return expf(x); }
+inline float sqrt(float x) { return sqrtf(x); }
+inline float abs(float x) { return fabsf(x); }
+namespace mem_flags { const int mem_threadgroup = 1, mem_none = 0; }
+inline void threadgroup_barrier(int) { pause_here(); }
+inline float simd_sum(float v) { return gathered(v, true); }
+inline float simd_max(float v) { return gathered(v, false); }
+template <typename T> struct eight { T m[64]; };
+typedef eight<float> simdgroup_float8x8;
+typedef eight<half> simdgroup_half8x8;
+// The first thread of each 32 does what they do together.
+template <typename T, int N, int M = N> eight<T> make_filled_simdgroup_matrix(T v) { eight<T> o; for (int i = 0; i < 64; i++) o.m[i] = v; return o; }
+template <typename T> void simdgroup_load(eight<T>& o, const T* p, uint row) { if (lane_now % 32) return; for (int i = 0; i < 64; i++) o.m[i] = p[i / 8 * row + i % 8]; }
+template <typename T> void simdgroup_store(const eight<T>& o, T* p, uint row) { if (lane_now % 32) return; for (int i = 0; i < 64; i++) p[i / 8 * row + i % 8] = o.m[i]; }
+template <typename A, typename B> void simdgroup_multiply_accumulate(eight<float>& d, const eight<A>& a, const eight<B>& b, const eight<float>& c) {
+    if (lane_now % 32) return;
+    float w[64]; eight<float> o = c;
+    for (int i = 0; i < 64; i++) w[i] = b.m[i];
+    for (int i = 0; i < 8; i++) for (int k = 0; k < 8; k++) for (int j = 0; j < 8; j++) o.m[i * 8 + j] += float(a.m[i * 8 + k]) * w[k * 8 + j];
+    d = o;
+}
+
+struct char2 { signed char x, y; };
+template <typename T, int N> struct vec { T x, y; vec() {} vec(T a, T b) : x(a), y(b) {} explicit vec(char2 c) : x(c.x), y(c.y) {} vec operator*(T d) const { return vec(x * d, y * d); } };
+typedef vec<half, 2> half2; typedef vec<float, 2> float2;
+template <typename T, int A, int B> struct simdgroup_matrix { T v[2]; T* thread_elements() { return v; } simdgroup_matrix() {} simdgroup_matrix(eight<T> o) { v[0] = v[1] = o.m[0]; } };
+// Each thread leaves its values, lets the others leave theirs, then sums its own: one place for each of the last
+// products, so that the first to go on does not write over what the last still reads.
+struct Left { float a[8][8], b[8][8]; };
+extern thread_local Left left_by[8];
+extern thread_local unsigned char turn_of[64];
+template <typename A, typename B> void simdgroup_multiply_accumulate(simdgroup_matrix<float, 8, 8>& d, simdgroup_matrix<A, 8, 8>& a, simdgroup_matrix<B, 8, 8>& b, simdgroup_matrix<float, 8, 8>& c) {
+    const uint i = lane_now % 32, r = ((i >> 1) & 3) | ((i >> 2) & 4), e = ((i & 1) | ((i >> 2) & 2)) * 2;
+    Left& m = left_by[turn_of[i]++ % 8];
+    for (int q = 0; q < 2; q++) { m.a[r][e + q] = a.v[q]; m.b[r][e + q] = b.v[q]; }
+    pause_here();
+    float x = c.v[0], y = c.v[1];
+    for (int k = 0; k < 8; k++) { x += m.a[r][k] * m.b[k][e]; y += m.a[r][k] * m.b[k][e + 1]; }
+    d.v[0] = x;
+    d.v[1] = y;
+}
+}

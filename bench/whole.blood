@@ -1,0 +1,27 @@
+//! Whole files, heard once: `whole <recognizer> <voice detector> <language> <beam> <threads> <wav>...`,
+//! WAV files of 16 bits at 16 kHz. Writes the words, and how long it took on the error output.
+namespace bench.whole
+
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 1) }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    let beam = std.num.parse_u64(a[3])?
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[4])?) } {
+        let t0 = std.sys.Clock.now()
+        let m = ears.voice.models(a[0], ears.voice.read(a[1])?)?
+        let .Some(lang) = ears.voice.language_of(m, a[2]) else { fail ears.tensors.Wrong { why: "no ${a[2]} in this file" } }
+        std.sys.Stdio.eprintln("load ${ms(std.sys.Clock.now() - t0)} ms")
+        for f in a[5..] {
+            let b = std.sys.Fs.read(f)?
+            let x = Vec.new<f32>()
+            for i in 22..b.len() / 2 { x.push(ears.voice.sample(b, 2 * i)) }
+            let t1 = std.sys.Clock.now()
+            let said = ears.whole.words(m, x, lang, beam)
+            let parts = Vec.new<str>()
+            for p in f.split("/") { parts.push(p.clone()) }
+            std.sys.Stdio.eprintln("${parts[parts.len() - 1]} ${ms(x.len() * 62500)} ${ms(std.sys.Clock.now() - t1)}")
+            std.sys.Stdio.write_out("${parts[parts.len() - 1]} $said\n")?
+        }
+    }
+}

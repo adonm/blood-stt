@@ -1,0 +1,48 @@
+//! What each part of Parakeet takes on a Mac: `card <model.gguf> <voice detector> <wav>...`. In ms, five times.
+namespace bench.card
+
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 1) }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    if a.len() < 3 {
+        std.sys.Stdio.eprintln("card <model.gguf> <voice detector> <wav>...")
+        return
+    }
+    provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Metal, ears.card.Cards.Mac } { run(a)? }
+}
+
+pub fn run(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ears.card.Cards } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let t = std.sys.Clock.now()
+    let why = ears.card.Cards.wrong()
+    let t1 = std.sys.Clock.now()
+    std.sys.Stdio.eprintln("card: ${if why == "" { "yes" } else { why }}, kernels ${ms(t1 - t)}")
+    let v = ears.voice.read(a[1])?
+    let t2 = std.sys.Clock.now()
+    let vad = ears.vad.Vad.from_onnx(v)?
+    let t3 = std.sys.Clock.now()
+    let m = ears.large.open(a[0], v)?
+    std.sys.Stdio.eprintln("voice detector ${ms(t3 - t2)}, all of the model ${ms(std.sys.Clock.now() - t3)}")
+    if m.kind is .Fast(f) {
+        for path in a[2..] {
+            let x = ears.voice.sound(path)?
+            std.sys.Stdio.eprintln("$path")
+            for _ in 0..5 {
+                let t = std.sys.Clock.now()
+                let _ = ears.whole.voiced(vad, 0.5, 0.35, x)
+                let t1 = std.sys.Clock.now()
+                let bands = f.ear.sounds(x)
+                let t2 = std.sys.Clock.now()
+                let far = ears.card.waves(x.len() / 1280, 1024)
+                let t3 = std.sys.Clock.now()
+                let (rows, n) = f.ear.hear(x)
+                let t4 = std.sys.Clock.now()
+                let said = f.written(rows, n)
+                let t5 = std.sys.Clock.now()
+                provide { ears.par.Few(1) } { let _ = f.written(rows, n) }
+                let t6 = std.sys.Clock.now()
+                std.sys.Stdio.eprintln("  voice ${ms(t1 - t)}, bands ${ms(t2 - t1)}, waves ${ms(t3 - t2)}, bands and encoder ${ms(t4 - t3)}, words ${ms(t5 - t4)}, on one thread ${ms(t6 - t5)} (${said.len()} pieces, ${far.len() + bands.len()})")
+            }
+        }
+    }
+}

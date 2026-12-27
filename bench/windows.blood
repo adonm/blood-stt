@@ -1,0 +1,70 @@
+//! A small trial for a person's own computer: how long the whole text takes to come once a voice stops.
+//! `windows <folder>`: the folder holds `fr-de.tzf`, `silero_vad.onnx` and `voix/*.wav` named below.
+//! What it says is in French; it also writes `resultat.txt`.
+namespace bench.windows
+
+const VOICES: [str; 7] = ["5-a", "5-b", "5-c", "12-a", "12-b", "12-c", "59"]
+const STEP: u64 = 320
+
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 0) }
+
+fn secs(samples: u64) -> str { std.text.fmt_f64_fixed(samples.to_f64() / 16000.0, 1).replace(".", ",") }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } { run(if std.os.args().len() > 0 { std.os.args()[0].clone() } else { "." })? }
+}
+
+fn run(dir: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let all = ""
+    let t0 = std.sys.Clock.now()
+    let m = ears.voice.models("$dir/fr-de.tzf", ears.voice.read("$dir/silero_vad.onnx")?)?
+    tell(mut all, "Modèle chargé en ${ms(std.sys.Clock.now() - t0)} ms.")?
+    let .Some(lang) = ears.voice.language_of(m, "fr") else { fail ears.tensors.Wrong { why: "no fr in this file" } }
+    tell(mut all, "")?
+    tell(mut all, "1. Voix envoyée à la vitesse de la parole. L'attente commence quand la voix s'arrête,")?
+    tell(mut all, "   comme quand on relâche la touche. Cela dure environ deux minutes.")?
+    let sounds = Vec.new<Vec<f32>>()
+    for name in VOICES {
+        let b = std.sys.Fs.read("$dir/voix/$name.wav")?
+        let sound = Vec.new<f32>()
+        for i in 22..b.len() / 2 { sound.push(ears.voice.sample(b, 2 * i)) }
+        let v = ears.voice.Voice.silent(m, lang)
+        let start = std.sys.Clock.now()
+        let gone = start + sound.len() * 62500
+        let at: u64 = 0
+        while at < sound.len() {
+            let here = (std.sys.Clock.now() - start) / 62500 / STEP * STEP
+            if here + STEP > sound.len() { here = if std.sys.Clock.now() >= gone { sound.len() } else { at } }
+            if here > at {
+                v.hear(m, sound[at..here])
+                at = here
+            } else {
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+        }
+        v.end(m)
+        let wait = std.sys.Clock.now() - gone
+        tell(mut all, "")?
+        tell(mut all, "   Voix de ${secs(sound.len())} s : texte complet ${ms(wait)} ms après la fin.")?
+        tell(mut all, "   ${v.words()}")?
+        sounds.push(sound)
+    }
+    tell(mut all, "")?
+    tell(mut all, "2. Les mêmes voix, données d'un coup, comme un fichier (temps du milieu sur cinq).")?
+    for x in sounds {
+        let times = Vec.new<u64>()
+        for _ in 0..5 {
+            let t = std.sys.Clock.now()
+            let _ = ears.whole.words(m, x, lang, 1)
+            times.push(std.sys.Clock.now() - t)
+        }
+        times.sort()
+        tell(mut all, "   Voix de ${secs(x.len())} s : ${ms(times[2])} ms.")?
+    }
+    std.sys.Fs.write("$dir/resultat.txt", std.bytes.of_str(all))?
+}
+
+fn tell(mut all: str, line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+    all.push("$line\n")
+}

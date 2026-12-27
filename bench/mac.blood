@@ -1,0 +1,7 @@
+//! `bench.big` on the graphics card of a Mac.
+namespace bench.mac
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[2])?), ears.card.Metal, ears.card.Cards.Mac } { bench.big.run(a)? }
+}

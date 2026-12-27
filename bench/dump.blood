@@ -1,0 +1,64 @@
+//! What each step gives for one sound, to compare with the reference.
+namespace bench.dump
+
+fn w(mut o: Vec<u8>, n: str, v: [f32]) {
+    let k = v.len()
+    o.push_str("$n $k\n")
+    for x in v { o.push_u32_le(std.f32.to_bits(x)) }
+}
+
+fn tk(t: [ears.model.Token]) -> Vec<f32> {
+    let v = Vec.new<f32>()
+    for k in t { v.push(k.id.to_f32()); v.push(k.frame.to_f32()); v.push(k.logp) }
+    v
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } {
+        let t0 = std.sys.Clock.now()
+        let m = ears.model.Model.load(std.sys.Fs.read(a[0])?)?
+        let vad = ears.vad.Vad.from_onnx(std.sys.Fs.read(a[1])?)?
+        let t1 = std.sys.Clock.now()
+        let b = std.sys.Fs.read(a[3])?
+        let x = Vec.new<f32>()
+        for i in 22..b.len() / 2 {
+            let v = b[2 * i].to_i32() + 256 * b[2 * i + 1].to_i32()
+            x.push((if v > 32767 { v - 65536 } else { v }).to_f32() / 32768.0)
+        }
+        let l: u64 = 0
+        for i in 0..m.langs.len() { if m.langs[i].code == a[2] { l = i } }
+        let o = Vec.new<u8>()
+        let st = ears.vad.State.new()
+        let p = Vec.new<f32>()
+        for i in 0..x.len() / 512 { p.push(vad.chunk(mut st, x[i * 512..(i + 1) * 512])) }
+        w(mut o, "vad", p)
+        let t2 = std.sys.Clock.now()
+        w(mut o, "fbank", ears.fbank.Fbank.new().frames(x, 0, 0, ears.fbank.num_frames(x.len())))
+        let t3 = std.sys.Clock.now()
+        let (e, _) = m.encode(x, l) ?? (Vec.new<f32>(), 0)
+        let t4 = std.sys.Clock.now()
+        w(mut o, "enc", e)
+        w(mut o, "greedy", tk(m.full(x, l, 1)))
+        let t5 = std.sys.Clock.now()
+        w(mut o, "beam", tk(m.full(x, l, 4)))
+        let t6 = std.sys.Clock.now()
+        w(mut o, "head", [m.finished(x, l) ?? -1.0])
+        let t7 = std.sys.Clock.now()
+        let s = m.stream(l)
+        let all = Vec.new<ears.model.Token>()
+        let i: u64 = 0
+        while i < x.len() {
+            let end = if i + 640 < x.len() { i + 640 } else { x.len() }
+            all.append_copy(s.accept(m, x[i..end]))
+            i = end
+        }
+        w(mut o, "stream", tk(all))
+        let t8 = std.sys.Clock.now()
+        std.sys.Fs.write(a[4], o)?
+        let ms = Vec.new<str>()
+        let ts = [t0, t1, t2, t3, t4, t5, t6, t7, t8]
+        for i in 1..9 { let d = (ts[i] - ts[i - 1]) / 1000000 ; ms.push("$d") }
+        std.sys.Stdio.eprintln(std.text.join(ms, " "))
+    }
+}

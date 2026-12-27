@@ -1,0 +1,281 @@
+//! `blood-stt <recognizer> <voice detector> <language detector>`: sound comes in on standard input,
+//! words go out on standard output, a line of JSON each time something is known. See README.md.
+//! `blood-stt file <recognizer> <voice detector> [language=fr] <wav>...` writes down whole files instead.
+//!
+//! Three threads: one reads, one finds the language, and this one hears and writes.
+namespace ears.main
+
+enum In {
+    /// A new voice: its number, its language.
+    Voice(u32, str)
+    Sound(Vec<f32>)
+    End
+    /// What was found about the language of a voice.
+    Found(u32, Option<(str, f32)>)
+    /// Nothing more will come.
+    Over
+}
+
+/// The sound of a voice, to find its language.
+struct Question {
+    voice: u32,
+    sound: Vec<f32>,
+}
+
+/// The longest message.
+const MOST: u64 = 64 << 20
+
+/// Reads messages until the input ends or makes no sense: a letter, a length, that many bytes.
+fn listen(to: std.sync.Sink<In>) needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in_max(mut b, 1 << 16) catch { _ => 0 }
+        if n == 0 { return }
+        let at: u64 = 0
+        while b.len() - at >= 5 {
+            let long = ears.tensors.u32_at(b, at + 1).to_u64()
+            if long > MOST { return }
+            if b.len() - at < 5 + long { break }
+            let .Some(m) = message(b.byte(at), b.view_range(at + 5, at + 5 + long)) else { return }
+            if to.send(m) is .Err(_) { return }
+            at += 5 + long
+        }
+        b.consume(at)
+    }
+}
+
+fn message(kind: u8, b: [u8]) -> Option<In> {
+    // v, s, e
+    if kind == 118 && b.len() >= 4 { return .Some(.Voice(ears.tensors.u32_at(b, 0), std.text.from_utf8_lossy(b[4..]))) }
+    if kind == 101 { return .Some(.End) }
+    if kind != 115 { return .None }
+    let x = Vec.with_capacity<f32>(b.len() / 2)
+    for i in 0..b.len() / 2 { x.push(ears.voice.sample(b, 2 * i)) }
+    .Some(.Sound(x))
+}
+
+/// Writes one line; when nobody reads any more, the program ends.
+fn say(n: u32, rest: str) needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Stdio.write_out_no_sigpipe("{\"voice\":$n,$rest}\n") catch { _ => std.sys.Process.exit(0) }
+}
+
+/// `s` as JSON writes it.
+fn quoted(s: str) -> str {
+    let out = "\""
+    for c: u32 in s.chars() {
+        if c == 34 || c == 92 { out.push("\\") }
+        if c < 32 { out.push("\\u00${std.text.to_hex([c.to_u8()])}") } else { out.push(std.text.from_scalar(c)) }
+    }
+    out.push("\"")
+    out
+}
+
+/// The voice being heard.
+struct Now {
+    n: u32,
+    voice: ears.any.Voice,
+    /// Its first 20 seconds, and how much of them the language was asked about.
+    sound: Vec<f32>,
+    asked: u64,
+    asking: bool,
+    told: bool,
+}
+
+struct Work {
+    /// The voice being heard: one, or none.
+    now: Vec<Now>,
+    /// Sound not heard yet: several messages may be waiting.
+    sound: Vec<f32>,
+    /// Messages that came while the end of a voice was waiting for its language.
+    later: Vec<In>,
+}
+
+/// The language is asked about again each time this much sound has come, up to 20 s.
+const STEP: u64 = 24000
+const ENOUGH: u64 = 320000
+
+fn Work.hear(mut w: Work, m: ears.any.Model, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let x = std.mem.take(mut w.sound)
+    if x.len() == 0 { return }
+    if w.now.len() == 0 { return }
+    if w.now[0].voice.hear(m, x) { say(w.now[0].n, "\"words\":${quoted(w.now[0].voice.words())}") }
+    if w.now[0].sound.len() >= ENOUGH { return }
+    ears.num.append(mut w.now[0].sound, x)
+    if w.now[0].sound.len() >= w.now[0].asked + STEP && !w.now[0].asking && !w.now[0].told { w.now[0].ask(ask) }
+}
+
+fn Now.ask(mut now: Now, ask: std.sync.Sink<Question>) {
+    now.asked = now.sound.len()
+    now.asking = ask.send(Question { voice: now.n, sound: now.sound.clone() }) is .Ok(_)
+}
+
+/// A language was found, or not.
+fn Work.found(mut w: Work, n: u32, what: Option<(str, f32)>) needs { std.sys.Stdio, std.sys.Process } {
+    if what is .Some((l, sure)) { say(n, "\"language\":${quoted(l)},\"sure\":${std.text.fmt_f32_fixed(sure, 2)}") }
+    if w.now.len() > 0 && w.now[0].n == n {
+        w.now[0].asking = false
+        if what is .Some(_) { w.now[0].told = true }
+    }
+}
+
+/// Is the voice waiting to know its language?
+fn Work.asking(w: Work) -> bool { w.now.len() > 0 && w.now[0].asking }
+
+fn Work.wait(mut w: Work, inbox: std.sync.Channel<In>) needs { std.sys.Stdio, std.sys.Process } {
+    while w.asking() {
+        let m = inbox.recv() catch { _ => return }
+        match m {
+            .Found(n, what) => w.found(n, what)
+            other => w.later.push(other)
+        }
+    }
+}
+
+fn Work.end(mut w: Work, m: ears.any.Model, inbox: std.sync.Channel<In>, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    if w.now.len() == 0 { return }
+    let n = w.now[0].n
+    if w.now[0].voice.end(m) { say(n, "\"words\":${quoted(w.now[0].voice.words())}") }
+    w.wait(inbox)
+    if !w.now[0].told { w.now[0].ask(ask) }
+    w.wait(inbox)
+    say(n, "\"end\":true")
+    w.now.clear()
+}
+
+fn work(mut m: ears.any.Model, inbox: std.sync.Channel<In>, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let w = Work { now: Vec.new(), sound: Vec.new(), later: Vec.new() }
+    loop {
+        let all = std.mem.take(mut w.later)
+        if all.len() == 0 { all.push(inbox.recv() catch { _ => return }) }
+        inbox.drain(mut all)
+        for item in all {
+            match item {
+                .Sound(x) => ears.num.append(mut w.sound, x)
+                .Found(n, what) => w.found(n, what)
+                .End => {
+                    w.hear(m, ask)
+                    w.end(m, inbox, ask)
+                }
+                .Voice(n, code) => {
+                    w.hear(m, ask)
+                    w.now.clear()
+                    if ears.any.Voice.new(mut m, code) is .Some(voice) {
+                        w.now.push(Now { n, voice, sound: Vec.new(), asked: 0, asking: false, told: false })
+                    } else {
+                        say(n, "\"wrong\":${quoted("no $code in this file")}")
+                    }
+                }
+                .Over => {
+                    w.hear(m, ask)
+                    return
+                }
+            }
+        }
+        w.hear(m, ask)
+    }
+}
+
+/// What the language thread is given.
+linear struct Ear {
+    guesser: ears.lid.Guesser,
+    questions: std.sync.Channel<Question>,
+    to: std.sync.Sink<In>,
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Threads } {
+    let a = std.os.args()
+    if a.len() > 3 && a[0] == "file" {
+        let ok = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { files(a[1..])? }
+            true } catch { e => {
+            std.sys.Stdio.eprintln(e.why)
+            false
+        } }
+        std.sys.Process.exit(if ok { 0 } else { 1 })
+    }
+    if a.len() != 3 {
+        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector>\nblood-stt file <recognizer> <voice detector> [language=fr] <wav>...")
+        std.sys.Process.exit(2)
+    }
+    let (m, guesser) = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { load(a)? } } catch { e => {
+        say(0, "\"wrong\":${quoted(e.why)}")
+        std.sys.Process.exit(1)
+        return
+    } }
+    say(0, "\"ready\":true")
+    let inbox = std.sync.Channel.unbounded<In>()
+    let questions = std.sync.Channel.unbounded<Question>()
+    let ask = questions.sink()
+    let reader = std.sys.Thread.spawn(inbox.sink(), { move to => {
+        listen(to)
+        let _ = to.send(.Over)
+        to.release()
+    } })
+    // the language can wait a little: one thread is enough for it
+    let ear = std.sys.Thread.spawn(Ear { guesser, questions, to: inbox.sink() }, { move e => {
+        provide { std.tasks.Tasks.Deterministic } { answer(move e) }
+    } })
+    let ready = reader is .Ok(_) && ear is .Ok(_)
+    if ready {
+        provide { std.tasks.PoolTasks } {
+            let half = std.tasks.Tasks.width() / 2
+            provide { ears.par.Few(if half < 1 { 1 } else if half > 4 { 4 } else { half }), ears.card.Cards.No } { work(mut m, inbox, ask) }
+        }
+    } else {
+        say(0, "\"wrong\":\"no more threads\"")
+    }
+    // the other threads may still be waiting for something: the program ends without them
+    std.sys.Process.exit(if ready { 0 } else { 1 })
+    ask.close()
+    ask.release()
+    match move reader {
+        .Ok(t) => t.join()
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = e
+            arg.release()
+        }
+    }
+    match move ear {
+        .Ok(t) => t.join()
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error } = e
+            let Ear { guesser, questions, to } = arg
+            questions.release()
+            to.release()
+        }
+    }
+    inbox.release()
+}
+
+fn load(a: [str]) -> (ears.any.Model, ears.lid.Guesser) needs { ears.card.Cards, std.sys.Fs, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let vad = ears.voice.read(a[1])?
+    let m = ears.any.open(a[0], vad)?
+    let b = ears.voice.read(a[2])?
+    let v = ears.vad.Vad.from_onnx(vad)?
+    let g = ears.lid.Guesser.parse(b, v) catch { e => fail ears.tensors.Wrong { why: "${a[2]}: ${e.why}" } }
+    (m, g)
+}
+
+/// Finds the language of each voice it is asked about, one question after the other.
+fn answer(move e: Ear) needs { std.tasks.Tasks } {
+    let Ear { guesser, questions, to } = e
+    loop {
+        let q = questions.recv() catch { _ => break }
+        let _ = to.send(.Found(q.voice, guesser.language(q.sound)))
+    }
+    questions.release()
+    to.release()
+}
+
+/// Whole files, one after the other: their words, a line each.
+fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let m = ears.any.open(a[0], ears.voice.read(a[1])?)?
+    let code = ""
+    for f in a[2..] {
+        if f.starts_with("language=") {
+            code = f.replace("language=", "")
+            continue
+        }
+        let words = m.words(ears.voice.sound(f)?, code)?
+        std.sys.Stdio.write_out("$words\n") catch { _ => return }
+    }
+}

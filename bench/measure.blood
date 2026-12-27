@@ -1,0 +1,90 @@
+//! How soon words are shown and how much of them changes: `measure <recognizer> <voice detector>
+//! <language> <wav>...`, WAV files of 16 bits at 16 kHz. With `--still` first, the clock stands still:
+//! the same words whatever the speed of the machine. With `--silent` next, for words wanted at the end only.
+namespace bench.measure
+
+/// How many letters of `was` a person sees change: those that follow are not counted.
+fn changed(was: str, now: str) -> u64 {
+    if now.starts_with(was) { return 0 }
+    let b = Vec.new<u32>()
+    for c: u32 in now.chars() { b.push(c) }
+    let row = Vec.new<u64>()
+    for i in 0..b.len() + 1 { row.push(i) }
+    let i: u64 = 0
+    for c: u32 in was.chars() {
+        i += 1
+        let left = i
+        for j in 0..b.len() {
+            let here = row[j] + (if c == b[j] { 0 } else { 1 })
+            if row[j + 1] + 1 < here { here = row[j + 1] + 1 }
+            if left + 1 < here { here = left + 1 }
+            row[j] = left
+            left = here
+        }
+        row[b.len()] = left
+    }
+    let least = i
+    for r in row { if r < least { least = r } }
+    least
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } {
+        if a.len() > 0 && a[0] == "--still" { provide { std.sys.Clock.Test } { run(a[1..])? } } else { run(a)? }
+    }
+}
+
+fn run(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let silent = a[0] == "--silent"
+    let a = if silent { a[1..] } else { a }
+    let m = ears.voice.models(a[0], ears.voice.read(a[1])?)?
+    let .Some(lang) = ears.voice.language_of(m, a[2]) else { fail ears.tensors.Wrong { why: "no ${a[2]} in this file" } }
+    let late: f64 = 0.0
+    let words: u64 = 0
+    let lost: u64 = 0
+    let letters: u64 = 0
+    let secs: f64 = 0.0
+    let took: f64 = 0.0
+    let worst: f64 = 0.0
+    for f in a[3..] {
+        let b = std.sys.Fs.read(f)?
+        let sound = Vec.new<f32>()
+        for i in 22..b.len() / 2 { sound.push(ears.voice.sample(b, 2 * i)) }
+        let v = if silent { ears.voice.Voice.silent(m, lang) } else { ears.voice.Voice.new(m, lang) }
+        let seen: u64 = 0
+        let was = ""
+        let at: u64 = 0
+        while at < sound.len() {
+            let end = if at + 1600 < sound.len() { at + 1600 } else { sound.len() }
+            let t0 = std.sys.Clock.now()
+            v.hear(m, sound[at..end])
+            let t = (std.sys.Clock.now() - t0).to_f64() / 1000000000.0
+            took += t
+            worst = std.f64.max(worst, t)
+            let now = v.words()
+            lost += changed(was, now)
+            was = now
+            at += 1600
+            while seen < v.shown.len() {
+                late += at.to_f64() / 16000.0 - v.shown[seen].end
+                words += 1
+                seen += 1
+            }
+        }
+        v.end(m)
+        let now = v.words()
+        lost += changed(was, now)
+        letters += now.char_count()
+        secs += sound.len().to_f64() / 16000.0
+        let parts = Vec.new<str>()
+        for p in f.split("/") { parts.push(p.clone()) }
+        std.sys.Stdio.write_out("${parts[parts.len() - 1]} $now\n")?
+    }
+    let l = std.text.fmt_f64_fixed(late / words.to_f64(), 2)
+    let r = std.text.fmt_f64_fixed(lost.to_f64() * 100.0 / letters.to_f64(), 1)
+    let v = std.text.fmt_f64_fixed(secs, 0)
+    let t = std.text.fmt_f64_fixed(took, 1)
+    let w = std.text.fmt_f64_fixed(worst * 1000.0, 0)
+    std.sys.Stdio.eprintln("${a[2]}: shown $l s after they are said, $r letters in 100 written again, $v s of voice in $t s, $w ms at most")
+}

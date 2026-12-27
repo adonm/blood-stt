@@ -1,0 +1,36 @@
+//! The engine inside another Blood program: `inside <recognizer> <voice detector> <language detector>
+//! <language> <wav>`, a WAV file of 16 bits at 16 kHz. Without a microphone: the file is heard at once.
+namespace examples.inside
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    // hearing works on four threads; keep it off the one that draws the interface
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } { dictate(a)? }
+    // unload: nothing holds the models any more; without this line the process keeps their memory
+    let _ = std.mem.trim_heap()
+}
+
+fn dictate(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, ears.tensors.Wrong } {
+    // load: a pack and the voice detector, then what tells the language
+    let vad = ears.voice.read(a[1])?
+    let m = ears.voice.models(a[0], vad)?
+    let guesser = ears.lid.Guesser.parse(ears.voice.read(a[2])?, ears.vad.Vad.from_onnx(vad)?)?
+    let .Some(language) = ears.voice.language_of(m, a[3]) else { fail ears.tensors.Wrong { why: "no ${a[3]} in this file" } }
+
+    let b = std.sys.Fs.read(a[4])?
+    let sound = Vec.new<f32>()
+    for i in 22..b.len() / 2 { sound.push(ears.voice.sample(b, 2 * i)) }
+
+    // hear: one Voice for each time somebody speaks, given its sound as it comes
+    let v = ears.voice.Voice.new(m, language)
+    let at: u64 = 0
+    while at < sound.len() {
+        let end = if at + 1600 < sound.len() { at + 1600 } else { sound.len() }
+        if v.hear(m, sound[at..end]) { std.sys.Stdio.write_out("${v.words()}\n")? }
+        at = end
+    }
+    if v.end(m) { std.sys.Stdio.write_out("${v.words()}\n")? }
+
+    // the language that is spoken, whatever the pack: ask again as more sound comes, up to 20 s
+    if guesser.language(sound) is .Some((code, sure)) { std.sys.Stdio.write_out("language $code ${std.text.fmt_f32_fixed(sure, 2)}\n")? }
+}

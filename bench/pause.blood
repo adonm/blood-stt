@@ -1,0 +1,43 @@
+//! How long the text of the larger model takes to come once a voice stops: `pause <model.gguf> <voice
+//! detector> <threads> <live|dump> <wav>...`. live: sound comes at the speed of speech; dump: as fast as
+//! it is heard. The error output has each file, its length and the wait, in ms.
+namespace bench.pause
+
+const STEP: u64 = 320
+
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 0) }
+
+/// On the processor. `bench.maclive` is the same on the graphics card.
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[2])?), ears.card.Cards.No } { run(a)? }
+}
+
+pub fn run(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ears.card.Cards } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let m = ears.large.open(a[0], ears.voice.read(a[1])?)?
+    for f in a[4..] {
+        let b = std.sys.Fs.read(f)?
+        let x = Vec.new<f32>()
+        for i in 22..b.len() / 2 { x.push(ears.voice.sample(b, 2 * i)) }
+        let v = ears.large.Voice.new()
+        let t0 = std.sys.Clock.now()
+        let i: u64 = 0
+        while i < x.len() {
+            // what came while the last sound was heard is taken at once, as an application would
+            let now = (std.sys.Clock.now() - t0) / 62500
+            let to = std.num.min(if a[3] == "live" { std.num.max(now, i) } else { i + STEP }, x.len())
+            if to < i + STEP && to < x.len() {
+                std.sys.Clock.sleep(std.time.nanos((i + STEP - to) * 62500))
+                continue
+            }
+            v.hear(m, x[i..to])
+            i = to
+        }
+        let gone = if a[3] == "live" { t0 + x.len() * 62500 } else { std.sys.Clock.now() }
+        v.end(m)
+        let parts = Vec.new<str>()
+        for p in f.split("/") { parts.push(p.clone()) }
+        std.sys.Stdio.eprintln("${parts[parts.len() - 1]} ${ms(x.len() * 62500)} ${ms(std.sys.Clock.now() - gone)}")
+        std.sys.Stdio.write_out("${parts[parts.len() - 1]} ${v.words()}\n")?
+    }
+}

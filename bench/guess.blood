@@ -1,0 +1,29 @@
+//! `guess <language detector> <voice detector> <wav>...`: the three likeliest languages of each file.
+namespace bench.guess
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } {
+        let vad = ears.vad.Vad.from_onnx(ears.voice.read(a[1])?)?
+        let g = ears.lid.Guesser.parse(ears.voice.read(a[0])?, vad)?
+        let took: u64 = 0
+        for f in a[2..] {
+            let b = std.sys.Fs.read(f)?
+            let x = Vec.new<f32>()
+            for i in 22..b.len() / 2 { x.push(ears.voice.sample(b, 2 * i)) }
+            let t0 = std.sys.Clock.now()
+            let heard = g.speech(x)
+            let p = g.guess(heard)
+            took += std.sys.Clock.now() - t0
+            let line = "${heard.len()}"
+            for _ in 0..3 {
+                let best: u64 = 0
+                for i in 0..p.len() { if p[i] > p[best] { best = i } }
+                line.push(" ${g.langs[best]} ${std.text.fmt_f32_fixed(p[best], 5)}")
+                p[best] = -1.0
+            }
+            std.sys.Stdio.write_out("$line\n")?
+        }
+        std.sys.Stdio.eprintln("${took / 1000000} ms")
+    }
+}

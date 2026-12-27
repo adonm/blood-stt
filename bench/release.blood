@@ -1,0 +1,54 @@
+//! How long the whole text takes to come once a voice stops: `release <recognizer> <voice detector>
+//! <language> <live|silent|dump|once> <wav>...`, WAV files of 16 bits at 16 kHz, whose end is the
+//! moment the key is let go. The models are already loaded.
+//!
+//! live: sound comes at the speed of speech, words are shown on the way. silent: the same, nothing is
+//! shown before the end. dump: all the sound comes at the end, to a live voice. once: the same, to a
+//! silent voice.
+namespace bench.release
+
+const STEP: u64 = 320
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } { run(std.os.args())? }
+}
+
+fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 0) }
+
+fn run(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let m = ears.voice.models(a[0], ears.voice.read(a[1])?)?
+    let .Some(lang) = ears.voice.language_of(m, a[2]) else { fail ears.tensors.Wrong { why: "no ${a[2]} in this file" } }
+    let mode = a[3]
+    for f in a[4..] {
+        let b = std.sys.Fs.read(f)?
+        let sound = Vec.new<f32>()
+        for i in 22..b.len() / 2 { sound.push(ears.voice.sample(b, 2 * i)) }
+        let v = if mode == "silent" || mode == "once" { ears.voice.Voice.silent(m, lang) } else { ears.voice.Voice.new(m, lang) }
+        let start = std.sys.Clock.now()
+        let gone = start
+        if mode == "live" || mode == "silent" {
+            gone = start + sound.len() * 62500
+            let at: u64 = 0
+            while at < sound.len() {
+                let here = (std.sys.Clock.now() - start) / 62500 / STEP * STEP
+                if here > sound.len() || here + STEP > sound.len() && std.sys.Clock.now() >= gone { here = sound.len() }
+                if here > at {
+                    v.hear(m, sound[at..here])
+                    at = here
+                } else {
+                    std.sys.Clock.sleep(std.time.millis(1))
+                }
+            }
+        } else {
+            v.hear(m, sound)
+        }
+        let last = std.sys.Clock.now()
+        v.end(m)
+        let end = std.sys.Clock.now()
+        let parts = Vec.new<str>()
+        for p in f.split("/") { parts.push(p.clone()) }
+        // the file, its length, the whole wait, and what of it came before the last hearing
+        std.sys.Stdio.eprintln("${parts[parts.len() - 1]} ${ms(sound.len() * 62500)} ${ms(end - gone)} ${ms(last - gone)}")
+        std.sys.Stdio.write_out("${parts[parts.len() - 1]} ${v.words()}\n")?
+    }
+}
