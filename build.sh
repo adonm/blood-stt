@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # build.sh        out/blood-stt for this computer's processor
 # build.sh any    out/blood-stt for any 64-bit Intel or AMD processor since about 2015 (AVX2), slower on recent ones
 #

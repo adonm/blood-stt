@@ -1,13 +1,16 @@
 # What comes from others
 
-blood-stt is under the GNU General Public License, version 3 or later (`LICENSE`).
+blood-stt is under the Apache License 2.0 (`LICENSE`, `NOTICE`).
 
 ## tinyasr
 
-This program is a rewrite in Blood of parts of [tinyasr](https://github.com/dkaraush/tinyasr) 0.1.0, by dkaraush, under
-the GNU General Public License, version 3 or later: the recognizer, the live session, the voice detector and the
-language detector. It was written with tinyasr's Rust source at hand, follows its methods and constants, and was checked
-against its results step by step. It is a derived work, under the same licence.
+This program is a rewrite in Blood of parts of [tinyasr](https://github.com/dkaraush/tinyasr) 0.1.0, by dkaraush: the
+recognizer, the live session, the voice detector and the language detector. It was written with tinyasr's Rust source at
+hand, follows its methods and constants, and was checked against its results step by step. It is a derived work.
+
+tinyasr was under the GNU General Public License, version 3 or later, when this was written. On 29 December 2026 its author
+put it, models included, under the Apache License 2.0 (its commit `ded454f`), and this program followed. Every file named
+below was changed from the original: it is in another language.
 
 | Here | In tinyasr |
 | --- | --- |
@@ -77,7 +80,7 @@ They are **not** in this repository, nor in the program. They are read from wher
 
 | What | From | Licence |
 | --- | --- | --- |
-| The recognizers (`*.tzf.gz`) and the language detector (`tinylid.bin.gz`) | [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | GPL-3.0-or-later |
+| The recognizers (`*.tzf.gz`) and the language detector (`tinylid.bin.gz`) | [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | Apache-2.0 |
 | The voice detector (`silero_vad.onnx.gz`) | [Silero VAD](https://github.com/snakers4/silero-vad), Silero Team, in the same place | MIT |
 | Parakeet TDT 0.6B v2 and v3, Canary 1B v2 | NVIDIA, GGUF files by [handy-computer](https://huggingface.co/handy-computer) | CC BY 4.0 |
 | Cohere Transcribe 2 Nano | Cohere, GGUF file by handy-computer | Apache-2.0 |
@@ -85,7 +88,6 @@ They are **not** in this repository, nor in the program. They are read from wher
 | Whisper | OpenAI, GGUF files by handy-computer | MIT for large-v3-turbo, Apache-2.0 for the others, as their pages say |
 
 Their authors say that the recognizers learned mostly from [YODAS v3](https://huggingface.co/datasets/espnet/yodas3) (CC BY 3.0),
-and that the language detector holds the encoder of Whisper tiny (OpenAI). They ask those who ship an app with their
-library or models to publish the source code of that app. Read their page before you do.
+and that the language detector holds the encoder of Whisper tiny (OpenAI). Read the page of a model before you ship it.
 
 blood-stt is not made by Telegram, nor approved by it.

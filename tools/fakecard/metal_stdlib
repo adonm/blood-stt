@@ -1,5 +1,5 @@
 // Enough of Metal's language for ears/kernels.blood to be compiled as C++ and run on a processor.
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cmath>
 #include <cstdint>

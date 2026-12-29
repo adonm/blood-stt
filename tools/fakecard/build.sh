@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # build.sh out [entry point] : on Linux, a program written for a Mac's graphics card, with a card that is not
 # there. It checks what the kernels compute, not that Metal takes them.
 set -e

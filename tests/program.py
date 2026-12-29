@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """The program as an app sees it: `python3 tests/program.py <blood-stt> [folder of the models]`.
 
 The folder has `fr-de.tzf.gz`, `silero_vad.onnx.gz` and `tinylid.bin.gz`; without it, what needs them is left out.

@@ -1,6 +1,6 @@
 // A graphics card that is not there: the names ears/card.blood calls Metal by, with the kernels run on the
 // processor, thread by thread. To check on Linux what a Mac would compute; far too slow for anything else.
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>

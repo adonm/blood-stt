@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # mac.sh out [entry point] : the program for a Mac with an Apple processor, made on Linux with clang, lld and llvm-nm.
 set -e
 out=$(realpath -m "$1")

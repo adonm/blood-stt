@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """Talks with blood-stt as an app does, at the speed of the voice, and prints each line with its time.
 
     python3 examples/talk.py <blood-stt> <recognizer> <silero_vad> <tinylid> <language> <voice.wav>

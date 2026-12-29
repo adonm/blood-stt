@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # windows.sh out.exe [entry point] : the program for 64-bit Windows (AVX2), made on Linux with clang, lld and mingw-w64.
 set -e
 out=$(realpath -m "$1")

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: GPL v3 or later" src="https://img.shields.io/badge/license-GPL%20v3%2B-B8123A?style=flat-square&labelColor=121214"></a>
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-B8123A?style=flat-square&labelColor=121214"></a>
   <a href="#use-it"><img alt="Written in Blood" src="https://img.shields.io/badge/written%20in-Blood-B8123A?style=flat-square&labelColor=121214"></a>
   <a href="#five-engines"><img alt="Engines: 5" src="https://img.shields.io/badge/engines-5-B8123A?style=flat-square&labelColor=121214"></a>
   <a href="#use-it"><img alt="Connection: none" src="https://img.shields.io/badge/connection-none-B8123A?style=flat-square&labelColor=121214"></a>
@@ -315,7 +315,7 @@ It tells a language only when it is certain: from 0.8 after four seconds of spee
 <summary><strong>Inside a Blood program</strong></summary>
 
 `examples/inside.blood` loads TinyASR, hears a voice, tells its language, and gives the memory back. `ears/any.blood` opens
-any of the five engines. A program that contains this code is under the GPL as a whole.
+any of the five engines.
 
 | Folder | What is in it |
 | --- | --- |
@@ -331,20 +331,15 @@ any of the five engines. A program that contains this code is under the GPL as a
 <details>
 <summary><strong>If you ship it with your app</strong></summary>
 
-The licence reaches further than this repository.
-
-- Whoever ships blood-stt, changed or not, must offer its source under the same licence.
-- The authors of tinyasr [ask more](https://huggingface.co/TelegramMessenger/TinyASR#license): if you distribute an app
-  with their library or models, for money or not, release the source code of your app.
-- An app that starts blood-stt as a separate program and only exchanges sound and text with it is normally a separate
-  work, say the authors of the GPL. That is no guarantee, and it does not answer the request above.
-
-An app whose source is public meets both. If yours is closed, ask a lawyer first.
+You can, in an app that is open or closed, sold or free. With each copy, give `LICENSE`, `NOTICE` and
+[THIRD-PARTY.md](THIRD-PARTY.md), and say so if you changed the files. The models have licences of their own, listed there:
+those of NVIDIA and Moondream ask that you name them.
 
 </details>
 
 ## Licence
 
-GNU General Public License, version 3 or later: see [LICENSE](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) names what comes
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). It was under the GPL, version 3 or later, until tinyasr itself
+moved to Apache 2.0 on 29 December 2026. [THIRD-PARTY.md](THIRD-PARTY.md) names what comes
 from others: tinyasr first, which the TinyASR engine is a rewrite of, and the licences of the models. blood-stt is not made
 by Telegram, Cohere, NVIDIA, OpenAI or Moondream, nor approved by them.
