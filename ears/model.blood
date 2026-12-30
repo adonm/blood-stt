@@ -84,7 +84,7 @@ pub struct Model {
 const MOST: u64 = 3
 /// A text this much less likely than the best one (a factor e^FAR) is given up: it never came back.
 const FAR: f32 = 8.0
-/// Above this (99.9 %), nothing is written at a frame, whatever the text before it.
+/// Above this (99.9 %), a text writes nothing at a frame.
 const NOTHING: f32 = -0.001
 /// Frames ahead of one where a text can already be.
 const LONGEST: u64 = 16
@@ -412,24 +412,23 @@ fn Model.beam_frames(m: Model, enc: [f32], t: u64, lang: u64, beam: u64) -> Vec<
     let blank = best_blank(m.outs[lang].ids)
     for i in 0..t {
         let nh = hyps.len()
-        let rows = joint(ep[i * jd..(i + 1) * jd], hyps)
-        let first = m.outs[lang].l.here(rows[..jd], 1)
-        let vn = first.len()
-        let sum = ears.num.log_sum_exp(first, ears.num.largest(first))
-        // the likeliest text has nothing to add here: neither have the others
-        if first[blank] - sum > NOTHING {
-            for h in 0..nh { hyps[h].logp += first[blank] - sum }
+        let lg = m.outs[lang].l.here(joint(ep[i * jd..(i + 1) * jd], hyps), nh)
+        let vn = lg.len() / nh
+        let sums: Vec<f32> = []
+        // whether no text has anything to add here. The likeliest one does not speak for the others: it can be
+        // the one that missed the voice.
+        let still = true
+        for hi in 0..nh {
+            let logit = lg[hi * vn..(hi + 1) * vn]
+            sums.push(ears.num.log_sum_exp(logit, ears.num.largest(logit)))
+            still = still && logit[blank] - sums[hi] > NOTHING
+        }
+        if still {
+            for hi in 0..nh { hyps[hi].logp += lg[hi * vn + blank] - sums[hi] }
             continue
         }
         let best = Vec.new<Choice>()
-        choose(mut best, first, sum, hyps[0].logp, 0, beam)
-        if nh > 1 {
-            let lg = m.outs[lang].l.here(rows[jd..], nh - 1)
-            for hi in 1..nh {
-                let logit = lg[(hi - 1) * vn..hi * vn]
-                choose(mut best, logit, ears.num.log_sum_exp(logit, ears.num.largest(logit)), hyps[hi].logp, hi, beam)
-            }
-        }
+        for hi in 0..nh { choose(mut best, lg[hi * vn..(hi + 1) * vn], sums[hi], hyps[hi].logp, hi, beam) }
         let next = Vec.new<Hyp>()
         for c in best { if c.score >= best[0].score - FAR { put(mut next, hyps[c.hyp].with(c, m.outs[lang].ids[c.k], i)) } }
         m.advance_all(mut next, mut seen)
