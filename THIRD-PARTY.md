@@ -39,6 +39,8 @@ made public:
 - **The way large tables are multiplied on a Mac's graphics card** (`ears/kernels.blood`): each thread reads its own
   values of an 8 by 8 block straight into the register that holds it. The idea, and which thread holds which values, come
   from the kernels of [Vein](https://github.com/aidengeungeun/vein), by Aiden Kim, MIT. The text of the kernels is ours.
+- **Writing many pieces of a recording at once on the graphics card**, cut where nobody speaks: the idea comes from
+  [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood) (MIT). None of its code is here.
 - **Cohere's design**, in the code Cohere and Hugging Face published in
   [transformers](https://github.com/huggingface/transformers) (Apache-2.0).
 

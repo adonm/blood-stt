@@ -42,8 +42,14 @@ template <typename A, typename B> void simdgroup_multiply_accumulate(eight<float
 }
 
 struct char2 { signed char x, y; };
+struct int2 { int x, y; int2(int a, int b) : x(a), y(b) {} int2 operator-(int d) const { return { x - d, y - d }; } };
+struct int4 { int v[4]; int4(int a, int b, int c, int d) : v{ a, b, c, d } {} int4 operator-(int d) const { return { v[0] - d, v[1] - d, v[2] - d, v[3] - d }; } };
 template <typename T, int N> struct vec { T x, y; vec() {} vec(T a, T b) : x(a), y(b) {} explicit vec(char2 c) : x(c.x), y(c.y) {} vec operator*(T d) const { return vec(x * d, y * d); } };
-typedef vec<half, 2> half2; typedef vec<float, 2> float2;
+typedef vec<half, 2> half2;
+struct float2 : vec<float, 2> { float2(float a, float b) : vec(a, b) {} explicit float2(int2 v) : vec(v.x, v.y) {} explicit float2(half2 v) : vec(v.x, v.y) {} float2 operator*(float d) const { return { x * d, y * d }; } void operator+=(float2 o) { x += o.x; y += o.y; } };
+struct half4 { half v[4]; };
+struct float4 { float v[4]; explicit float4(int4 o) : v{ float(o.v[0]), float(o.v[1]), float(o.v[2]), float(o.v[3]) } {} explicit float4(half4 o) : v{ o.v[0], o.v[1], o.v[2], o.v[3] } {} };
+inline float dot(const float4& a, const float4& b) { float o = 0; for (int i = 0; i < 4; i++) o += a.v[i] * b.v[i]; return o; }
 template <typename T, int A, int B> struct simdgroup_matrix { T v[2]; T* thread_elements() { return v; } simdgroup_matrix() {} simdgroup_matrix(eight<T> o) { v[0] = v[1] = o.m[0]; } };
 // Each thread leaves its values, lets the others leave theirs, then sums its own: one place for each of the last
 // products, so that the first to go on does not write over what the last still reads.

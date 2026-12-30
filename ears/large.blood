@@ -27,7 +27,8 @@ enum Kind {
 
 pub struct Large {
     kind: Kind,
-    vad: ears.vad.Vad,
+    /// The voice detector, by itself.
+    vad: Vec<ears.vad.Vad>,
     /// The language to write ("fr"), or "" for the model to tell. Parakeet always tells by itself; Canary
     /// never does, and must be given it.
     pub language: str,
@@ -54,7 +55,7 @@ fn opened(path: str, vad: [u8], card: bool) -> Large needs { ears.card.Cards, st
     // taken out rather than matched, which would copy it all
     let vad = parts[0].vad.pop() catch { _ => fail ears.tensors.Wrong { why: parts[0].wrong.clone() } }
     let kind = parts[1].kind.pop() catch { _ => fail ears.tensors.Wrong { why: "$path: ${parts[1].wrong}" } }
-    Large { kind, vad, language: "" }
+    Large { kind, vad: [vad], language: "" }
 }
 
 struct Read { kind: Vec<Kind>, vad: Vec<ears.vad.Vad>, wrong: str }
@@ -100,7 +101,7 @@ pub struct Heard { pub words: str, pub language: str }
 
 /// The same, and in which language.
 pub fn Large.heard(m: Large, x: [f32]) -> Heard needs { ears.card.Cards, std.tasks.Tasks } {
-    let ws = m.said(x, ears.whole.voiced(m.vad, HIGH, LOW, x))
+    let ws = if m.kind is .Whisper(w) && w.together() && x.len() / FRAME > ONCE { m.all_written(x) } else { m.said(x, ears.whole.voiced(m.vad[0], HIGH, LOW, x)) }
     Heard { words: text(ws), language: tongue(ws) }
 }
 
@@ -169,6 +170,19 @@ fn timed(m: ears.fast.Fast, x: [f32], a: u64, b: u64, last: u64) -> Vec<ears.tex
     out
 }
 
+/// The words of a long `x`, by a model that writes many pieces at a time.
+fn Large.all_written(m: Large, x: [f32]) -> Vec<ears.text.Word> needs { ears.card.Cards, std.tasks.Tasks } {
+    let out: Vec<ears.text.Word> = []
+    let line = ears.line.Line.new(x, ears.line.Look { high: HIGH, low: LOW, lead: LEAD })
+    let said = if m.kind is .Whisper(w) { w.hear_all(x, mut line, m.vad, m.language) } else { return out }
+    for i in 0..said.len() {
+        if said[i].text == "" { continue }
+        let (a, b) = line.cuts[i]
+        out.push(ears.text.Word { w: said[i].text.clone(), t: a.to_f64() / 25.0, te: b.to_f64() / 25.0, tw: b.to_f64() / 25.0, ts: Vec.new(), join: false, language: said[i].language.clone() })
+    }
+    out
+}
+
 /// The same for a model that does not say when: all its words, over the piece from end to end.
 fn Large.written(m: Large, x: [f32], a: u64, b: u64) -> Vec<ears.text.Word> needs { ears.card.Cards, std.tasks.Tasks } {
     let out: Vec<ears.text.Word> = []
@@ -216,7 +230,7 @@ pub fn Voice.hear(mut v: Voice, m: Large, sound: [f32]) -> bool needs { ears.car
     ears.num.append(mut v.sound, sound)
     while (v.speech.len() + 1) * step <= v.sound.len() {
         let at = v.speech.len() * step
-        let p = m.vad.chunk(mut v.vad, v.sound[at..at + step])
+        let p = m.vad[0].chunk(mut v.vad, v.sound[at..at + step])
         let on = p > HIGH || v.speech.len() > 0 && v.quiet == 0 && p > LOW
         v.speech.push(on)
         v.quiet = if on { 0 } else { v.quiet + 1 }

@@ -73,42 +73,54 @@ pub fn Vad.from_onnx(file: [u8]) -> Vad fails { ears.tensors.Wrong } {
 }
 
 /// How likely speech is in the next 512 samples.
-pub fn Vad.chunk(v: Vad, mut st: State, x: [f32]) -> f32 {
+pub fn Vad.chunk(v: Vad, mut st: State, x: [f32]) -> f32 { v.chunks(mut st, x)[0] }
+
+/// The same for every 512 samples of `x`. Only the LSTM needs what came before: the rest is worked out for all of
+/// them at once, which takes far less time.
+pub fn Vad.chunks(v: Vad, mut st: State, x: [f32]) -> Vec<f32> {
+    let many = x.len() / CHUNK
     let n = CTX + CHUNK
-    let a = Vec.with_capacity<f32>(n + 64)
-    ears.num.append(mut a, st.ctx)
-    ears.num.append(mut a, x)
-    for i in 0..64 { a.push(a[n - 2 - i]) }
-    st.ctx = x[CHUNK - CTX..CHUNK].to_vec()
-    // the spectrum: 4 frames of 129 frequencies
+    let all = Vec.with_capacity<f32>(n * many)
+    ears.num.append(mut all, st.ctx)
+    ears.num.append(mut all, x[..many * CHUNK])
+    st.ctx = all[many * CHUNK..].to_vec()
+    // the spectrum: 4 frames of 129 frequencies for each, the end mirrored
     let t: u64 = 4
-    let frames = Vec.with_capacity<f32>(t * 256)
-    for i in 0..t { ears.num.append(mut frames, a[i * 128..i * 128 + 256]) }
-    let spec = v.basis.times(frames, t, [])
-    let h = Vec.with_capacity<f32>(t * 129)
-    for i in 0..t {
-        for k in 0..129 {
-            let re = spec[i * 258 + k]
-            let im = spec[i * 258 + 129 + k]
-            h.push((re * re + im * im).sqrt())
-        }
+    let frames = Vec.with_capacity<f32>(many * t * 256)
+    for c in 0..many {
+        let a = all[c * CHUNK..c * CHUNK + n]
+        for i in 0..t - 1 { ears.num.append(mut frames, a[i * 128..i * 128 + 256]) }
+        ears.num.append(mut frames, a[(t - 1) * 128..])
+        for i in 0..64 { frames.push(a[n - 2 - i]) }
+    }
+    let spec = v.basis.times(frames, many * t, [])
+    let h = Vec.with_capacity<f32>(many * t * 129)
+    for i in 0..many * t {
+        let (re, im) = (spec[i * 258..i * 258 + 129], spec[i * 258 + 129..(i + 1) * 258])
+        for k in 0..129 { h.push((re[k] * re[k] + im[k] * im[k]).sqrt()) }
     }
     let ch: u64 = 129
     for c in v.convs {
         let to = (t - 1) / c.stride + 1
-        let col = im2col(h, t, ch, to, c.stride)
-        h = c.w.times(col, to, c.b)
+        let col = Vec.with_capacity<f32>(many * to * ch * 3)
+        for i in 0..many { ears.num.append(mut col, im2col(h[i * t * ch..(i + 1) * t * ch], t, ch, to, c.stride)) }
+        h = c.w.times(col, many * to, c.b)
         for i in 0..h.len() { if !(h[i] > 0.0) { h[i] = 0.0 } }
         t = to
         ch = c.w.n
     }
     // one frame of 128 values is left for the LSTM (gates i, f, g, o)
-    let g = v.w_ih.times(h, 1, v.b)
-    ears.num.add(mut g, v.w_hh.times(st.h, 1, []))
-    lstm(mut g, mut st.h, mut st.c)
-    let z: f32 = 0.0
-    for j in 0..H { z += st.h[j].max(0.0) * v.out_w[j] }
-    ears.num.sigmoid(z + v.out_b)
+    let gates = v.w_ih.times(h, many, v.b)
+    let out: Vec<f32> = []
+    for i in 0..many {
+        let g = gates[i * 4 * H..(i + 1) * 4 * H].to_vec()
+        ears.num.add(mut g, v.w_hh.times(st.h, 1, []))
+        lstm(mut g, mut st.h, mut st.c)
+        let z: f32 = 0.0
+        for j in 0..H { z += st.h[j].max(0.0) * v.out_w[j] }
+        out.push(ears.num.sigmoid(z + v.out_b))
+    }
+    out
 }
 
 /// One step of an LSTM whose four gates are already added up in `g`.

@@ -18,7 +18,9 @@ struct Known { const char* name; Run run; uint threads; bool meets; };
 #define K(n, t, m) { #n, n, t, m }
 static const Known known[] = { K(product_bytes, 32, true), K(product_fours, 32, true), K(product_sixes, 32, true), K(product_halves, 32, true), K(product_floats, 32, true),
     K(norm, 32, true), K(share, 32, true), K(silu, 256, false), K(add, 256, false), K(gate, 256, false), K(along, 256, false), K(first, 256, false), K(second, 256, false), K(turned, 256, false),
-    K(spread, 256, false), K(gelu, 256, false), K(heed, 32, true) };
+    K(spread, 256, false), K(heed, 32, true),
+    K(few_bytes, 32, true), K(few_fours, 32, true), K(few_sixes, 32, true), K(few_halves, 32, true), K(piece_bytes, 256, false), K(piece_fours, 256, false), K(piece_sixes, 256, false), K(piece_halves, 256, false),
+    K(lay, 256, false), K(look_back, 256, true), K(look_sound, 256, true), K(squeeze, 32, true), K(pick, 256, true), K(product_whole, 32, true), K(taken, 32, true) };
 
 // The threads of one group take turns, each until it has to wait for the others.
 extern "C" void turn_to(void** from, void* to);
@@ -34,7 +36,7 @@ turn_to:
 struct Group { const Known* k; const Job* p; const uchar* a; const float* b; float* c; const float* s; uint3 g; };
 static const size_t STACK = 32768;
 static thread_local struct {
-    char* stacks = nullptr; void* sp[128]; void* home; bool over[128]; uint n, left; Group w; float l[2048]; float met[2][128]; uint times[128];
+    char* stacks = nullptr; void* sp[256]; void* home; bool over[256]; uint n, left; Group w; float l[2048]; float met[2][256]; uint times[256];
 } now;
 static void next() {
     const uint from = lane_now;
@@ -64,7 +66,7 @@ static void body() {
 }
 static void group(const Group& w) {
     if (!w.k->meets) { for (uint i = 0; i < w.k->threads; i++) { lane_now = i; w.k->run(*w.p, w.a, w.b, w.c, w.s, now.l, w.g, i, i / 32); } return; }
-    if (!now.stacks) now.stacks = (char*)aligned_alloc(64, STACK * 128);
+    if (!now.stacks) now.stacks = (char*)aligned_alloc(64, STACK * 256);
     now.n = now.left = w.k->threads; now.w = w;
     for (uint i = 0; i < now.n; i++) {
         void** sp = (void**)(now.stacks + STACK * (i + 1) - 64);
@@ -89,7 +91,7 @@ static void run(const uint64_t* groups, const uint64_t* threads) {
     const Known* k = told.k; const Job p = told.p;
     char* at_[5];
     for (int i = 1; i < 5; i++) { if (told.b[i].at % 4 || told.b[i].at >= told.b[i].b->n) refuse("bad offset in", k->name); at_[i] = told.b[i].b->at + told.b[i].at; }
-    auto work = [&] { for (uint64_t i; (i = at++) < all;) group({ k, &p, (uchar*)at_[1], (float*)at_[2], (float*)at_[3], (float*)at_[4], { uint(i % groups[0]), uint(i / groups[0] % groups[1]), uint(i / groups[0] / groups[1]) } }); };
+    auto work = [&] { for (uint64_t i; (i = at++) < all;) group({ k, &p, (uchar*)at_[1], (float*)at_[2], (float*)at_[3], (float*)at_[4], { uint(i % groups[0]), uint(i / groups[0] % groups[1]), uint(i / groups[0] / groups[1]) } }); free(now.stacks); now.stacks = nullptr; };
     std::vector<std::thread> ts;
     for (int i = 0; i < 4; i++) ts.emplace_back(work);
     for (auto& t : ts) t.join();
@@ -105,7 +107,7 @@ uint64_t card_msgSend(Thing* o, const char* s, uint64_t a, uint64_t b, uint64_t 
     const std::string n = s;
     auto is = [&](const char* x) { return n == x; };
     if (is("supportsFamily:")) return 1;
-    if (is("newCommandQueue") || is("alloc") || is("commandBuffer") || is("computeCommandEncoder")) return (uint64_t)new Thing{ 3 };
+    if (is("newCommandQueue") || is("alloc") || is("commandBuffer") || is("computeCommandEncoderWithDispatchType:")) return (uint64_t)new Thing{ 3 };
     if (is("initWithBytes:length:encoding:")) { o->text = std::string((char*)a, b); return (uint64_t)o; }
     if (is("newLibraryWithSource:options:error:")) return (uint64_t)new Thing{ 4 };
     if (is("newFunctionWithName:")) { for (auto& k : known) if (((Thing*)a)->text == k.name) return (uint64_t)new Thing{ 5, &k }; refuse("no kernel", ((Thing*)a)->text.c_str()); }
@@ -118,7 +120,7 @@ uint64_t card_msgSend(Thing* o, const char* s, uint64_t a, uint64_t b, uint64_t 
     if (is("setBuffer:offset:atIndex:")) { if (c < 1 || c > 4) refuse("wrong", s); told.b[c] = { (Thing*)a, b }; return 0; }
     if (is("setThreadgroupMemoryLength:atIndex:")) { if (a != 8192 || b) refuse("wrong", s); return 0; }
     if (is("dispatchThreadgroups:threadsPerThreadgroup:")) { run((uint64_t*)a, (uint64_t*)b); return 0; }
-    if (is("endEncoding") || is("commit") || is("waitUntilCompleted")) return 0;
+    if (is("memoryBarrierWithScope:") || is("endEncoding") || is("commit") || is("waitUntilCompleted")) return 0;
     if (is("status")) return 4;
     if (is("contents")) return (uint64_t)o->at;
     if (is("release")) { if (o->kind == 7 && o->own) free(o->at); delete o; return 0; }

@@ -117,7 +117,7 @@ Times are for the text once the model is loaded. Most of the gap on short voices
 <details>
 <summary><strong>On a Mac</strong></summary>
 
-A Mac with an Apple processor can run the encoders of Parakeet, Whisper and Canary on its graphics card, through Metal. Canary's is the same as Parakeet's, and has not been timed there. TinyASR and Cohere Transcribe stay on the processor. This is for apps that take the engine in: `bench/mac.blood` shows how to ask for the card. The `blood-stt` command itself stays on the processor for now.
+A Mac with an Apple processor can run Whisper whole, and the encoders of Parakeet and Canary, on its graphics card, through Metal. Canary's is the same as Parakeet's, and has not been timed there. TinyASR and Cohere Transcribe stay on the processor. This is for apps that take the engine in: `bench/mac.blood` shows how to ask for the card. The `blood-stt` command itself stays on the processor for now.
 
 Parakeet v3 in 8 bits on a Mac mini M4, from the start of the program to the text, median of nine:
 
@@ -137,14 +137,40 @@ Level with Hex on a short voice, where Hex is a hair ahead, and a fifth less tim
 |  | transcribe.cpp | graphics card | 314&nbsp;ms | 1,094&nbsp;ms |
 |  | **here** | processor | 695&nbsp;ms | 1,604&nbsp;ms |
 |  | transcribe.cpp | processor | 687&nbsp;ms | 2,901&nbsp;ms |
-| Whisper large-v3-turbo | **here** | graphics card | 900&nbsp;ms | 4,421&nbsp;ms |
-|  | transcribe.cpp | graphics card | 1,351&nbsp;ms | 4,181&nbsp;ms |
-|  | **here** | processor | 2,765&nbsp;ms | 12,944&nbsp;ms |
+| Whisper large-v3-turbo | **here** | processor | 2,765&nbsp;ms | 12,944&nbsp;ms |
 |  | transcribe.cpp | processor | 6,019&nbsp;ms | 18,750&nbsp;ms |
 
-The same Mac, this time in normal use and not at rest: median of five, from the start of the program to the text, each pair with the same file. Whisper was measured apart, a few hours later. **On its graphics card, Whisper takes a third less time here on the short voice, and transcribe.cpp is about 5% ahead on the long one.**
+The same Mac, this time in normal use and not at rest, on 27 December: median of five, from the start of the program to the text, each pair with the same file. Whisper was measured apart, a few hours later.
+
+**Whisper large-v3-turbo on the graphics card.** On 27 December only its encoder was there: 4,421&nbsp;ms for the long voice, where transcribe.cpp took 4,181. All of it is there now, and it was timed again on 30 December, with another recording and a file in 8 bits: 0.64&nbsp;s for 12 seconds of voice, 2.04&nbsp;s for a minute, 13.5&nbsp;s for eight minutes. transcribe.cpp was not measured again next to it, so these say nothing of which is ahead today.
 
 </details>
+
+<a id="long-recordings"></a>
+
+<br />
+
+<h2 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/heading-long-dark.webp">
+    <img src="assets/readme/heading-long.webp" width="324" alt="Long recordings">
+  </picture>
+</h2>
+
+<p align="center">
+  <img src="assets/readme/long.webp" width="100%" alt="Forty minutes of voice in 4.9 seconds, with Whisper base.en on a Mac mini M4. Here 4.9 s and 3.14 words wrong in 100, whisper.blood 9.8 s and 3.41.">
+</p>
+
+On the graphics card of a Mac, a recording is cut where nobody speaks, and 24 pieces are written at the same time. The idea comes from [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood), another Whisper in Blood; the code here is our own.
+
+| Whisper base.en, on a Mac mini M4 | Here | whisper.blood |
+| --- | --: | --: |
+| Five recordings, 40 minutes in all | **4.89&nbsp;s** | 9.77&nbsp;s |
+| One of them, about 8 minutes | 0.93 to 1.00&nbsp;s | 1.86 to 2.04&nbsp;s |
+| Words wrong, of 6,825 | 3.14&nbsp;% | 3.41&nbsp;% |
+| Memory at most | 325&nbsp;MB | **304&nbsp;MB** |
+
+Both read the same file, `ggml-base.en.bin`, on the same Mac, on 30 December 2026. Each recording had a program of its own, from its start to its text; median of three. The voices are five readers of [LibriSpeech](https://www.openslr.org/12), in English. The very first start after a program is put on a Mac takes longer, 2.1&nbsp;s here. This is for apps that take the engine in, as `bench/mac.blood` does: the `blood-stt` command stays on the processor.
 
 <a id="between-them"></a>
 
@@ -196,6 +222,8 @@ Voices, machine and threads are the same as above. "Starts in" is the time to op
 
 On twelve French voices heard at the speed of speech, a word is shown 0.61 seconds after it was said on average, and 3.3 letters in 100 change after they were shown. The original, in Rust: 0.65 seconds and 4.1 letters.
 
+**When only the end counts.** A dictation app often shows the text once the key is released. `Voice.silent` in `ears/voice.blood` writes ahead while the person speaks, so that little is left to do. On a Mac mini M4, with TinyASR on the processor and four sentences, the text is there 57 to 110&nbsp;ms after the last sound when the key goes up on the last word, and 0 to 22&nbsp;ms when it goes up 0.3&nbsp;s later. It was 81 to 164 and 60 to 170&nbsp;ms before.
+
 The other engines read whole sentences. They work live too, but listen again to the sentence each time, which costs far more.
 
 <a id="where-it-loses"></a>
@@ -210,7 +238,7 @@ The other engines read whole sentences. They work live too, but listen again to 
 </h2>
 
 <p align="center">
-  <img src="assets/readme/losses.webp" width="100%" alt="Whisper on a Mac: Here 4.4 s, transcribe.cpp 4.2 s. TinyASR in French: TinyASR 8.4, Parakeet v3 5.3. Memory of TinyASR: Here 142 MB, tinyasr, in Rust 114 MB. Opening a model: Here 413 ms, transcribe.cpp 38 ms.">
+  <img src="assets/readme/losses.webp" width="100%" alt="Memory of Whisper on a Mac: Here 325 MB, whisper.blood 304 MB. TinyASR in French: TinyASR 8.4, Parakeet v3 5.3. Memory of TinyASR: Here 142 MB, tinyasr, in Rust 114 MB. Opening a model: Here 413 ms, transcribe.cpp 38 ms.">
 </p>
 
 - **One system well tried.** That is Linux. Programs for Windows and for the Mac are made from Linux; the Mac one was measured on a single Mac, the Windows one tried under Wine only.

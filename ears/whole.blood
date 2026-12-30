@@ -5,7 +5,7 @@ namespace ears.whole
 /// 40 ms, as the engine counts.
 const FRAME: u64 = 640
 /// A piece lasts 25 s at most. With processors to spare pieces are shorter, but not under 12 s or so.
-const PIECE: u64 = 625
+pub const PIECE: u64 = 625
 const SHORT: u64 = 300
 /// What is heard around a piece, so that its first and last words are understood: 2 s before, 1.5 s after.
 const BEFORE: u64 = 50
@@ -15,6 +15,8 @@ const AFTER: u64 = 38
 /// the voice (in its own steps of 32 ms).
 const STRETCH: u64 = 125
 const WARM: u64 = 62
+/// Steps worked out together: half a second of sound.
+const TOGETHER: u64 = 16
 
 /// This much voice without a word (1.4 s) was skipped: the recognizer does that when another person
 /// goes on, or the same one much lower. It is heard again by itself.
@@ -22,31 +24,48 @@ const SKIPPED: u64 = 35
 
 /// Which frames hold a voice.
 pub fn voiced(vad: ears.vad.Vad, high: f32, low: f32, x: [f32]) -> Vec<bool> needs { std.tasks.Tasks } {
-    let n = x.len() / ears.vad.CHUNK
-    let long = std.num.max((n + 3) / std.num.max(std.tasks.Tasks.width(), 1) + 1, STRETCH)
+    let f = Found.new()
+    f.more(vad, high, low, x, x.len() / ears.vad.CHUNK)
+    f.speech
+}
+
+/// Which frames hold a voice, as far as was looked: `steps` of the voice detector.
+pub struct Found { pub speech: Vec<bool>, steps: Vec<bool> }
+
+pub fn Found.new() -> Found { Found { speech: Vec.new(), steps: Vec.new() } }
+
+/// Looks through `more` steps further.
+pub fn Found.more(mut f: Found, vad: ears.vad.Vad, high: f32, low: f32, x: [f32], more: u64) needs { std.tasks.Tasks } {
+    let from = f.steps.len()
+    let n = std.num.min(x.len() / ears.vad.CHUNK, from + more)
+    let long = std.num.max((n - from + 3) / std.num.max(std.tasks.Tasks.width(), 1) + 1, STRETCH)
     let starts: Vec<u64> = []
-    for i in 0..(n + long - 1) / long { starts.push(i * long) }
+    while from + starts.len() * long < n { starts.push(from + starts.len() * long) }
     let chances = std.tasks.par_map_dynamic(starts, 1) { a => chances_of(vad, x, a, std.num.min(a + long, n)) }
-    let speaks: Vec<bool> = []
-    let on = false
+    let on = from > 0 && f.steps[from - 1]
     for ps in chances {
         for p in ps {
             on = p > high || on && p > low
-            speaks.push(on)
+            f.steps.push(on)
         }
     }
-    let out: Vec<bool> = []
-    for i in 0..x.len() / FRAME { let k = i * FRAME / ears.vad.CHUNK; out.push(k < speaks.len() && speaks[k]) }
-    out
+    let all = f.steps.len() == x.len() / ears.vad.CHUNK
+    for i in f.speech.len()..x.len() / FRAME {
+        let k = i * FRAME / ears.vad.CHUNK
+        if k < f.steps.len() { f.speech.push(f.steps[k]) } else if all { f.speech.push(false) } else { break }
+    }
 }
 
 /// How likely each step from `a` to `b` is to hold a voice.
 fn chances_of(vad: ears.vad.Vad, x: [f32], a: u64, b: u64) -> Vec<f32> {
     let state = ears.vad.State.new()
     let out: Vec<f32> = []
-    for i in (if a > WARM { a - WARM } else { 0 })..b {
-        let p = vad.chunk(mut state, x[i * ears.vad.CHUNK..(i + 1) * ears.vad.CHUNK])
-        if i >= a { out.push(p) }
+    let at = if a > WARM { a - WARM } else { 0 }
+    while at < b {
+        let to = std.num.min(at + TOGETHER, b)
+        let ps = vad.chunks(mut state, x[at * ears.vad.CHUNK..to * ears.vad.CHUNK])
+        for i in at..to { if i >= a { out.push(ps[i - at]) } }
+        at = to
     }
     out
 }
@@ -59,24 +78,27 @@ pub fn pieces(speech: [bool], n: u64) -> Vec<(u64, u64)> {
     loop {
         while a < speech.len() && !speech[a] { a += 1 }
         if a == speech.len() { return out }
-        let left = speech.len() - a
-        let end = speech.len()
-        let most = std.num.max(n - std.num.min(out.len(), n), 1)
-        let count = std.num.max((left + PIECE - 1) / PIECE, std.num.min(most, left / SHORT))
-        if count > 1 {
-            let long = left / count
-            let last = std.num.min(a + long + long / 5, a + PIECE)
-            end = last
-            let most: u64 = 0
-            let run: u64 = 0
-            for i in a + long * 4 / 5..last {
-                run = if speech[i] { 0 } else { run + 1 }
-                if run > most { most = run; end = i + 1 - run / 2 }
-            }
-        }
+        let end = cut(speech, a, speech.len(), std.num.max(n - std.num.min(out.len(), n), 1))
         out.push((a, end))
         a = end
     }
+}
+
+/// Where the piece that starts at `a` ends, when there are `all` frames and `most` pieces at a time are left to
+/// give out. `speech` may stop `PIECE` frames after `a`.
+pub fn cut(speech: [bool], a: u64, all: u64, most: u64) -> u64 {
+    let left = all - a
+    let count = std.num.max((left + PIECE - 1) / PIECE, std.num.min(most, left / SHORT))
+    if count < 2 { return all }
+    let long = left / count
+    let end = std.num.min(a + long + long / 5, a + PIECE)
+    let best: u64 = 0
+    let run: u64 = 0
+    for i in a + long * 4 / 5..end {
+        run = if speech[i] { 0 } else { run + 1 }
+        if run > best { best = run; end = i + 1 - run / 2 }
+    }
+    end
 }
 
 /// What is said in `x` (16 kHz). `beam`: how many readings are kept at a time, 4 in live voices.
@@ -133,7 +155,7 @@ pub fn skipped(words: [ears.text.Word], speech: [bool]) -> Vec<(u64, u64, u64)> 
 fn piece(m: ears.session.Models, x: [f32], speech: [bool], a: u64, b: u64, before: u64, lang: u64, beam: u64) -> Vec<ears.text.Word> needs { std.tasks.Tasks } {
     let from = if a > before { a - before } else { 0 }
     let to = std.num.min(b + AFTER, speech.len())
-    let (sound, map) = ears.session.without_silence(x[from * FRAME..to * FRAME], speech[from..to], from.to_i64())
+    let (sound, map) = ears.session.without_silence(x[from * FRAME..to * FRAME], speech[from..to], from.to_i64(), ears.session.TAIL_SILENT)
     let out: Vec<ears.text.Word> = []
     if map.len() == 0 { return out }
     let tokens = m.asr.full(sound, lang, beam)
