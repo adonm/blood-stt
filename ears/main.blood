@@ -102,7 +102,11 @@ const ENOUGH: u64 = 320000
 
 /// The words, and who says what once there are several people.
 fn Now.tell(now: Now) needs { std.sys.Stdio, std.sys.Process } {
-    if now.crowd.len() == 0 { say(now.n, "\"words\":${quoted(now.voice.words())}"); return }
+    if now.crowd.len() == 0 {
+        let maybe = now.voice.guess()
+        say(now.n, "\"words\":${quoted(now.voice.words())}${if maybe.len() > 0 { ",\"maybe\":${quoted(maybe)}" } else { "" }}")
+        return
+    }
     let (all, lines) = ("", "")
     for l in now.crowd[0].lines {
         if all.len() > 0 { all.push(" "); lines.push(",") }

@@ -90,6 +90,9 @@ pub fn Large.away(m: Large) -> str {
     ""
 }
 
+/// Whether it writes words where there is only a noise.
+fn Large.makes_up(m: Large) -> bool { !(m.kind is .Fast(_)) }
+
 /// Must `language` be given?
 pub fn Large.must_be_told(m: Large) -> bool { m.kind is .Canary(_) }
 
@@ -101,7 +104,7 @@ pub struct Heard { pub words: str, pub language: str }
 
 /// The same, and in which language.
 pub fn Large.heard(m: Large, x: [f32]) -> Heard needs { ears.card.Cards, std.tasks.Tasks } {
-    let ws = if m.kind is .Whisper(w) && w.together() && x.len() / FRAME > ONCE { m.all_written(x) } else { m.said(x, ears.whole.voiced(m.vad[0], HIGH, LOW, x)) }
+    let ws = if m.kind is .Whisper(w) && w.together() && x.len() / FRAME > ONCE { m.all_written(x) } else { m.said(x, ears.whole.voiced(m.vad[0], HIGH, LOW, x, m.makes_up())) }
     Heard { words: text(ws), language: tongue(ws) }
 }
 
@@ -215,6 +218,8 @@ pub struct Voice {
     speech: Vec<bool>,
     vad: ears.vad.State,
     quiet: u64,
+    /// What makes it a voice rather than a noise, in what is not settled yet (`ears.vad.doubt`).
+    doubts: u64,
     /// Settled words, then those of the last hearing.
     done: str,
     open: str,
@@ -225,7 +230,7 @@ pub struct Voice {
 }
 
 pub fn Voice.new() -> Voice {
-    Voice { sound: Vec.new(), speech: Vec.new(), vad: ears.vad.State.new(), quiet: 0, done: "", open: "", fresh: false, language: "" }
+    Voice { sound: Vec.new(), speech: Vec.new(), vad: ears.vad.State.new(), quiet: 0, doubts: 0, done: "", open: "", fresh: false, language: "" }
 }
 
 /// More sound (16 kHz). True: there are other words.
@@ -236,27 +241,29 @@ pub fn Voice.hear(mut v: Voice, m: Large, sound: [f32]) -> bool needs { ears.car
     while (v.speech.len() + 1) * step <= v.sound.len() {
         let at = v.speech.len() * step
         let p = m.vad[0].chunk(mut v.vad, v.sound[at..at + step])
+        v.doubts += ears.vad.doubt(v.vad.own[0])
         let on = p > HIGH || v.speech.len() > 0 && v.quiet == 0 && p > LOW
         v.speech.push(on)
         v.quiet = if on { 0 } else { v.quiet + 1 }
         v.fresh = v.fresh || on
         if v.fresh && v.quiet >= PAUSE {
-            v.listen(m)
-            changed = true
-            if v.speech.len() >= SETTLED { v.settle(v.speech.len()) }
+            if v.said(m) { v.listen(m); changed = true } else { v.fresh = false }
+            if v.speech.len() >= SETTLED { v.settle(v.speech.len()); v.doubts = 0 }
         } else if v.speech.len() >= ENDLESS {
-            v.cut(m)
-            changed = true
+            if v.said(m) { v.cut(m); changed = true } else { v.settle(v.speech.len() - LONG / 2) }
         } else if !v.fresh && v.quiet >= LONG && v.speech.len() > 2 * LONG {
             // a long silence: only its last second is worth keeping
             v.settle(v.speech.len() - LONG / 2)
+            v.doubts = 0
         }
     }
     changed
 }
 
 /// Nothing more will be said.
-pub fn Voice.end(mut v: Voice, m: Large) needs { ears.card.Cards, std.tasks.Tasks } { if v.fresh { v.listen(m) } }
+pub fn Voice.end(mut v: Voice, m: Large) needs { ears.card.Cards, std.tasks.Tasks } { if v.fresh && v.said(m) { v.listen(m) } }
+/// Whether somebody speaks in what is not settled yet.
+fn Voice.said(v: Voice, m: Large) -> bool { !m.makes_up() || v.doubts >= ears.vad.DOUBTS || v.vad.whispers() }
 
 /// Everything said so far that has been heard.
 pub fn Voice.words(v: Voice) -> str { joined(v.done, v.open) }

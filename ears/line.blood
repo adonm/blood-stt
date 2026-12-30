@@ -23,12 +23,12 @@ pub struct Line {
 
 /// All of `x`, looked through as it goes.
 pub fn Line.new(x: [f32], look: Look) -> Line {
-    Line { found: ears.whole.Found.new(), look, at: 0, all: x.len() / FRAME, cuts: Vec.new(), parts: Vec.new() }
+    Line { found: ears.whole.Found.new(true), look, at: 0, all: x.len() / FRAME, cuts: Vec.new(), parts: Vec.new() }
 }
 
 /// These parts and no other.
 pub fn Line.of(parts: [(u64, u64)]) -> Line {
-    Line { found: ears.whole.Found.new(), look: Look { high: 0.0, low: 0.0, lead: 0 }, at: 0, all: 0, cuts: Vec.new(), parts: parts.to_vec() }
+    Line { found: ears.whole.Found.new(true), look: Look { high: 0.0, low: 0.0, lead: 0 }, at: 0, all: 0, cuts: Vec.new(), parts: parts.to_vec() }
 }
 
 /// The most samples a part can have, and about how many parts there will be.

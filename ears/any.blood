@@ -96,6 +96,8 @@ pub fn Voice.end(mut v: Voice, m: Model) -> bool needs { ears.card.Cards, std.ta
 }
 
 pub fn Voice.words(v: Voice) -> str { if v.tiny.len() > 0 { v.tiny[0].words() } else { v.large[0].words() } }
+/// What was heard after them, only once: it may still change. Always empty with the large ones.
+pub fn Voice.guess(v: Voice) -> str { if v.tiny.len() > 0 { v.tiny[0].guess() } else { "" } }
 
 /// Whoever is there being heard, by either, and told apart: who says what, while they speak.
 pub struct Crowd {

@@ -244,6 +244,7 @@ The other engines read whole sentences. They work live too, but listen again to 
 - **One system well tried.** That is Linux. Programs for Windows and for the Mac are made from Linux; the Mac one was measured on a single Mac, the Windows one tried under Wine only.
 - **Languages.** The words wrong were counted in French, Spanish and English only. Whisper base and small make many mistakes in French.
 - **Whisper on long voices.** On the processor, large-v3-turbo needs 8.3 s for a minute of voice, where Parakeet v3 needs 2.5 s.
+- **Whispers.** They are heard, with a few more mistakes: TinyASR gets 8.7 words wrong in 100 in 164 whispered English sentences, 7.0 in the same voices speaking aloud ([Expresso](https://huggingface.co/datasets/ylacombe/expresso) and [EARS](https://github.com/facebookresearch/ears_dataset), as gathered in [whisperedAudio](https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark)). In a loud street it is far worse.
 - **Clean voices.** FLEURS is people reading aloud in quiet rooms. Expect more mistakes with noise, or several people at once.
 
 <a id="use-it"></a>
@@ -341,6 +342,8 @@ On its standard output, a line of JSON each time, with the number of the voice (
 
 - `{"voice":0,"ready":true}`: the files are read.
 - `{"voice":1,"words":"Il y a"}`: all the words that can be shown by now.
+- `{"voice":1,"words":"Il y a","maybe":" un"}`: the same, with what was heard only once after them, to show in a paler colour: about half of
+  the time it changes. Only TinyASR gives it.
 - `{"voice":1,"words":"Shall we? Yes.","lines":[{"speaker":1,"words":"Shall we?"},{"speaker":2,"words":"Yes."}]}`: the same with who says
   what, when it was started with `who=<model>` and two people or more were heard. Who said the last words may still change.
 - `{"voice":1,"language":"es","sure":0.93}`: the language that is spoken, whatever the one it was told; at most once.

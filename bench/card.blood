@@ -29,7 +29,7 @@ pub fn run(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks
             std.sys.Stdio.eprintln("$path")
             for _ in 0..5 {
                 let t = std.sys.Clock.now()
-                let _ = ears.whole.voiced(vad, 0.5, 0.35, x)
+                let _ = ears.whole.voiced(vad, 0.5, 0.35, x, false)
                 let t1 = std.sys.Clock.now()
                 let bands = f.ear.sounds(x)
                 let t2 = std.sys.Clock.now()

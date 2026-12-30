@@ -247,6 +247,12 @@ fn scales_of(b: [u8], at: u64, j: u64) -> (f32, f32) {
     (half_at(b, at) * s.to_f32(), half_at(b, at + 2) * m.to_f32())
 }
 
+/// Whether every weight is in the file `b`, written in a way that is read here: a download may have stopped half way.
+pub fn Gguf.whole(g: Gguf, b: [u8]) -> bool {
+    for (k, t) in g.t.entries() { let _ = g.find(b, k, t.n) catch { _ => return false } }
+    true
+}
+
 /// The `n` weights of `k` as floats.
 pub fn Gguf.vec(g: Gguf, b: [u8], k: str, n: u64) -> Vec<f32> fails { ears.tensors.Wrong } {
     let (at, kind) = g.find(b, k, n)?
