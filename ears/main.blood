@@ -22,6 +22,8 @@ struct Question {
     sound: Vec<f32>,
 }
 
+const VERSION: str = "0.1.0"
+
 /// The longest message.
 const MOST: u64 = 64 << 20
 
@@ -184,6 +186,10 @@ linear struct Ear {
 
 pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Threads } {
     let a = std.os.args()
+    if a.len() == 1 && a[0] == "--version" {
+        std.sys.Stdio.write_out("blood-stt $VERSION\n") catch { _ => {} }
+        return
+    }
     if a.len() > 3 && a[0] == "file" {
         let ok = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { files(a[1..])? }
             true } catch { e => {

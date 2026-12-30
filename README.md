@@ -257,7 +257,15 @@ The other engines read whole sentences. They work live too, but listen again to 
   </picture>
 </h2>
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and clang, on Linux.
+On Linux (64-bit Intel or AMD) or a Mac with an Apple processor:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/forktheseguys/blood-stt/main/install.sh | sh
+```
+
+This puts one program, `blood-stt`, in `~/.local/bin`. The Windows program is with the [releases](https://github.com/forktheseguys/blood-stt/releases/latest). Below, write `blood-stt` for `out/blood-stt`.
+
+To build it yourself, you need [Blood](https://github.com/anomalyco/blood) 0.0.23 and clang, on Linux.
 
 ```sh
 ./build.sh          # for this computer's processor
@@ -268,7 +276,7 @@ Fetch the voice detector and a model, here TinyASR's French and German:
 
 ```sh
 for f in silero_vad.onnx.gz tinylid.bin.gz fr-de.tzf.gz; do
-  curl -LO https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/$f
+  curl -fLO https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/$f
 done
 ```
 
@@ -281,7 +289,7 @@ out/blood-stt file fr-de.tzf.gz silero_vad.onnx.gz language=fr voice.wav
 The other engines work the same way, with another file. `language=` is only needed by TinyASR and Canary:
 
 ```sh
-curl -LO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf
+curl -fLO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf
 out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz voice.wav
 ```
 
