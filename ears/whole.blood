@@ -155,7 +155,7 @@ pub fn skipped(words: [ears.text.Word], speech: [bool]) -> Vec<(u64, u64, u64)> 
 fn piece(m: ears.session.Models, x: [f32], speech: [bool], a: u64, b: u64, before: u64, lang: u64, beam: u64) -> Vec<ears.text.Word> needs { std.tasks.Tasks } {
     let from = if a > before { a - before } else { 0 }
     let to = std.num.min(b + AFTER, speech.len())
-    let (sound, map) = ears.session.without_silence(x[from * FRAME..to * FRAME], speech[from..to], from.to_i64(), ears.session.TAIL_SILENT)
+    let (sound, map) = ears.session.without_silence(x[from * FRAME..to * FRAME], speech[from..to], from.to_i64(), ears.session.TAIL)
     let out: Vec<ears.text.Word> = []
     if map.len() == 0 { return out }
     let tokens = m.asr.full(sound, lang, beam)

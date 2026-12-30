@@ -222,7 +222,7 @@ Voices, machine and threads are the same as above. "Starts in" is the time to op
 
 On twelve French voices heard at the speed of speech, a word is shown 0.61 seconds after it was said on average, and 3.3 letters in 100 change after they were shown. The original, in Rust: 0.65 seconds and 4.1 letters.
 
-**When only the end counts.** A dictation app often shows the text once the key is released. `Voice.silent` in `ears/voice.blood` writes ahead while the person speaks, so that little is left to do. On a Mac mini M4, with TinyASR on the processor and four sentences, the text is there 57 to 110&nbsp;ms after the last sound when the key goes up on the last word, and 0 to 22&nbsp;ms when it goes up 0.3&nbsp;s later. It was 81 to 164 and 60 to 170&nbsp;ms before.
+**When only the end counts.** A dictation app often shows the text once the key is released. `Voice.silent` in `ears/voice.blood` writes ahead while the person speaks, so that little is left to do. On a Mac mini M4, with TinyASR on the processor and four sentences, the text is there 57 to 110&nbsp;ms after the last sound when the key goes up on the last word, and 0 to 22&nbsp;ms when it goes up 0.3&nbsp;s later. It was 81 to 164 and 60 to 170&nbsp;ms before. A voice whose words are shown on the way now ends in the same manner, without hearing its last sentence once more.
 
 The other engines read whole sentences. They work live too, but listen again to the sentence each time, which costs far more.
 
