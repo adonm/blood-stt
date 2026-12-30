@@ -51,7 +51,7 @@ pub fn Model.lines(mut m: Model, x: [f32], code: str, chances: [f32]) -> Vec<Lin
 const LATE: f64 = 0.2
 
 /// The same people, 1 for the first of these lines and so on: somebody who only coughed takes no number.
-fn numbered(move lines: Vec<Line>) -> Vec<Line> {
+pub fn numbered(move lines: Vec<Line>) -> Vec<Line> {
     let seen: Vec<u64> = []
     let out = move lines
     for i in 0..out.len() {
@@ -96,3 +96,50 @@ pub fn Voice.end(mut v: Voice, m: Model) -> bool needs { ears.card.Cards, std.ta
 }
 
 pub fn Voice.words(v: Voice) -> str { if v.tiny.len() > 0 { v.tiny[0].words() } else { v.large[0].words() } }
+
+/// Whoever is there being heard, by either, and told apart: who says what, while they speak.
+pub struct Crowd {
+    talk: ears.live.Talk,
+    tiny: Vec<ears.voice.Voice>,
+    lang: u64,
+    code: str,
+    pub lines: Vec<Line>,
+}
+
+/// `None`: the file does not have this language.
+pub fn Crowd.new(m: Model, code: str) -> Option<Crowd> {
+    let c = Crowd { talk: ears.live.Talk.new(), tiny: Vec.new(), lang: 0, code: code.clone(), lines: Vec.new() }
+    if m.large.len() > 0 { return if code == "" && m.large[0].must_be_told() { .None } else { .Some(c) } }
+    let .Some(l) = ears.voice.language_of(m.tiny[0], code) else { return .None }
+    c.lang = l
+    c.tiny.push(ears.voice.Voice.new(m.tiny[0], l))
+    .Some(c)
+}
+
+/// How many people were heard, for a second at least each.
+pub fn Crowd.people(c: Crowd) -> u64 { c.talk.people() }
+
+/// More sound (16 kHz). True: the lines have changed.
+pub fn Crowd.hear(mut c: Crowd, mut m: Model, who: ears.who.Who, x: [f32]) -> bool needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock } {
+    let looked = c.talk.hear(who, x, c.tiny.len() == 0)
+    let more = if c.tiny.len() > 0 { c.tiny[0].hear(m.tiny[0], x) } else { false }
+    (looked || more) && c.tell(mut m, false)
+}
+
+/// Nothing more will be said. True: the lines have changed.
+pub fn Crowd.end(mut c: Crowd, mut m: Model, who: ears.who.Who) -> bool needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock } {
+    c.talk.end(who)
+    if c.tiny.len() > 0 { c.tiny[0].end(m.tiny[0]) }
+    c.tell(mut m, true)
+}
+
+fn Crowd.tell(mut c: Crowd, mut m: Model, done: bool) -> bool needs { ears.card.Cards, std.tasks.Tasks } {
+    let now = if c.tiny.len() > 0 { c.talk.given(c.tiny[0].timed(), m.tiny[0].asr.langs[c.lang], done) } else {
+        m.large[0].language = c.code.clone()
+        c.talk.lines({ x, ps => m.large[0].each(x, ps) })
+    }
+    let same = now.len() == c.lines.len()
+    if same { for i in 0..now.len() { if now[i].who != c.lines[i].who || now[i].words != c.lines[i].words { same = false } } }
+    c.lines = now
+    !same
+}

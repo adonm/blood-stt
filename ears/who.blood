@@ -15,6 +15,9 @@ const HOP: u64 = 160
 /// Rows heard at once (27.2 s), and those heard ahead of their turn (3.2 s).
 const CHUNK: u64 = 340
 const AHEAD: u64 = 40
+/// The same while people speak (8 s and 2 s): as right, and less is looked at again each time.
+const LIVE_CHUNK: u64 = 100
+const LIVE_AHEAD: u64 = 25
 /// Rows kept as they came (3.2 s), and how many leave together once there are more.
 const RECENT: u64 = 40
 const LEAVE: u64 = 300
@@ -51,11 +54,22 @@ pub struct Room {
     recent: Vec<f32>,
     /// Rows heard so far.
     rows: u64,
+    /// Rows whose sound is not given any more.
+    gone: u64,
+    chunk: u64,
+    ahead: u64,
     /// How likely each of `PEOPLE` is to speak, every 10 ms.
     pub chances: Vec<f32>,
 }
 
-pub fn Room.new() -> Room { Room { kept: Vec.new(), kept_p: Vec.new(), chosen: false, recent: Vec.new(), rows: 0, chances: Vec.new() } }
+pub fn Room.new() -> Room { Room { kept: Vec.new(), kept_p: Vec.new(), chosen: false, recent: Vec.new(), rows: 0, gone: 0, chunk: CHUNK, ahead: AHEAD, chances: Vec.new() } }
+/// For people who are speaking now, with `guess`.
+pub fn Room.live() -> Room {
+    let r = Room.new()
+    r.chunk = LIVE_CHUNK
+    r.ahead = LIVE_AHEAD
+    r
+}
 
 fn Layer.add_to(l: Layer, mut x: [f32], t: u64, d: u64, by: [f32]) needs { std.tasks.Tasks } {
     l.look.add_to(mut x, t, d, by)
@@ -111,27 +125,48 @@ fn Who.look(m: Who, rows: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
 }
 
 /// Hears `x`, the whole sound so far (16 kHz), as far as whole chunks go; to its end when nothing more will `end` it.
-/// Always give it from the start: what was heard is not heard again.
+/// Always give it from the start, or from what `forget` left: what was heard is not heard again.
 pub fn Who.hear(m: Who, mut r: Room, x: [f32], end: bool) needs { std.tasks.Tasks } {
     let d = m.d
     loop {
         // a row needs samples a little past it, but at the end
-        let ready = if end { (x.len() / HOP + DOWN - 1) / DOWN } else if x.len() > 200 { (x.len() - 200) / HOP / DOWN } else { 0 }
-        if r.rows >= ready || !end && ready < r.rows + CHUNK + AHEAD { return }
-        let n = std.num.min(CHUNK, ready - r.rows)
-        let to = std.num.min(r.rows + n + AHEAD, ready)
-        let new = m.rows(x, r.rows, to)
-        let all = r.kept.clone()
-        ears.num.append(mut all, r.recent)
-        ears.num.append(mut all, new)
-        let before = (r.kept.len() + r.recent.len()) / d
-        let p = m.look(all, all.len() / d)
+        let ready = r.gone + (if end { (x.len() / HOP + DOWN - 1) / DOWN } else { whole(x) })
+        if r.rows >= ready || !end && ready < r.rows + r.chunk + r.ahead { return }
+        let n = std.num.min(r.chunk, ready - r.rows)
+        let to = std.num.min(r.rows + n + r.ahead, ready)
+        let new = m.rows(x, r.rows - r.gone, to - r.gone)
+        let (p, before) = m.after(r, new)
         ears.num.append(mut r.chances, p[before * DOWN * PEOPLE..(before + n) * DOWN * PEOPLE])
         r.rows += n
         r.remember(m, new[..n * d], p)
-        if r.rows == ready && end { r.chances.truncate(x.len() / HOP * PEOPLE) }
+        if r.rows == ready && end { r.chances.truncate((r.gone * DOWN + x.len() / HOP) * PEOPLE) }
     }
 }
+
+/// The rows of `x` that are there for good, more sound or not: a row needs samples a little past it.
+fn whole(x: [f32]) -> u64 { if x.len() > 200 { (x.len() - 200) / HOP / DOWN } else { 0 } }
+
+/// What is found in `new` rows and in those kept before them, and how many those are.
+fn Who.after(m: Who, r: Room, new: [f32]) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let all = r.kept.clone()
+    ears.num.append(mut all, r.recent)
+    ears.num.append(mut all, new)
+    (m.look(all, all.len() / m.d), (r.kept.len() + r.recent.len()) / m.d)
+}
+
+/// While people speak: what can be told by now of the sound that `hear` still waits to know better, in what follows
+/// `chances`. The same sound is looked at again next time.
+pub fn Who.guess(m: Who, r: Room, x: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = r.gone + whole(x)
+    if n <= r.rows { return Vec.new() }
+    let (p, before) = m.after(r, m.rows(x, r.rows - r.gone, n - r.gone))
+    p[before * DOWN * PEOPLE..].to_vec()
+}
+
+/// How many samples at the start of the sound will not be asked for again. Once they are dropped from it, `forget` them.
+pub fn Room.past(r: Room) -> u64 { if r.rows > r.gone + 2 { (r.rows - r.gone - 2) * DOWN * HOP } else { 0 } }
+/// `samples`: a whole number of 80 ms, `past()` at most.
+pub fn Room.forget(mut r: Room, samples: u64) { r.gone += samples / (DOWN * HOP) }
 
 /// `new` rows were heard; `p`: what was found in them, and in those before.
 fn Room.remember(mut r: Room, m: Who, new: [f32], p: [f32]) {

@@ -1,0 +1,32 @@
+//! Who says what, told while they speak: `crowd <recognizer> <voice detector> <who> <language or -> <threads> <out folder> <wav>...`
+//! gives the sound by 200 ms as fast as it is heard, and writes the last lines of each file: person, from, to, words.
+namespace bench.crowd
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[4])?), ears.card.Cards.No } {
+        let m = ears.any.open(a[0], ears.voice.read(a[1])?)?
+        let w = ears.who.open(a[2])?
+        for f in a[6..] {
+            let x = ears.voice.sound(f)?
+            let c = ears.any.Crowd.new(m, if a[3] == "-" { "" } else { a[3].clone() }) ?? fail ears.tensors.Wrong { why: "which language?" }
+            let (t0, most, at) = (std.sys.Clock.now(), 0.0f64, 0u64)
+            while at < x.len() {
+                let end = std.num.min(at + 3200, x.len())
+                let t = std.sys.Clock.now()
+                c.hear(mut m, w, x[at..end])
+                most = most.max((std.sys.Clock.now() - t).to_f64() / 1000000.0)
+                at = end
+            }
+            let t1 = std.sys.Clock.now()
+            c.end(mut m, w)
+            let t2 = std.sys.Clock.now()
+            let name = ""
+            for part in f.split("/") { name = part.clone() }
+            let out = ""
+            for l in c.lines { out.push("${l.who}\t${std.text.fmt_f64_fixed(l.from, 2)}\t${std.text.fmt_f64_fixed(l.to, 2)}\t${l.words}\n") }
+            std.sys.Fs.write("${a[5]}/$name.txt", std.bytes.of_str(out))?
+            std.sys.Stdio.eprintln("$name: ${x.len() / 16000} s of voice in ${(t1 - t0) / 1000000} ms, one step at most ${std.text.fmt_f64_fixed(most, 0)} ms, the end ${(t2 - t1) / 1000000} ms")
+        }
+    }
+}

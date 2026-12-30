@@ -303,6 +303,9 @@ Speaker 1: Shall we start?
 Speaker 2: Yes, I am ready.
 ```
 
+It also works live: give the program `who=<model>` after its three files, and `lines` come as soon as a second person has spoken for a second.
+Somebody new is named one to three seconds after they begin.
+
 It knows voices apart, not names. When two people talk at once, both are noticed, but about four words in ten are lost.
 
 | Engine | Files it reads | Where they are |
@@ -338,6 +341,8 @@ On its standard output, a line of JSON each time, with the number of the voice (
 
 - `{"voice":0,"ready":true}`: the files are read.
 - `{"voice":1,"words":"Il y a"}`: all the words that can be shown by now.
+- `{"voice":1,"words":"Shall we? Yes.","lines":[{"speaker":1,"words":"Shall we?"},{"speaker":2,"words":"Yes."}]}`: the same with who says
+  what, when it was started with `who=<model>` and two people or more were heard. Who said the last words may still change.
 - `{"voice":1,"language":"es","sure":0.93}`: the language that is spoken, whatever the one it was told; at most once.
 - `{"voice":1,"end":true}`: all of the words came.
 - `{"voice":1,"wrong":"…"}`: why it cannot go on, in English.

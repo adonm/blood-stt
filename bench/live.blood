@@ -1,0 +1,38 @@
+//! Who speaks, told while they do: `live <model> <threads> <step, ms> <out folder> <wav>...` writes the chances of each file as they
+//! were first told, a step after the other, and what that cost.
+namespace bench.live
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[1])?) } {
+        let m = ears.who.open(a[0])?
+        let step = std.num.parse_u64(a[2])? * 16
+        for f in a[4..] {
+            let x = ears.voice.sound(f)?
+            let r = ears.who.Room.live()
+            let told: Vec<f32> = []
+            let at: u64 = 0
+            let (most, all) = (0.0f64, 0.0f64)
+            while at < x.len() {
+                at = std.num.min(at + step, x.len())
+                let t = std.sys.Clock.now()
+                m.hear(mut r, x[..at], false)
+                let now = r.chances.clone()
+                ears.num.append(mut now, m.guess(r, x[..at]))
+                let took = (std.sys.Clock.now() - t).to_f64() / 1000000.0
+                all += took
+                most = most.max(took)
+                if now.len() > told.len() { ears.num.append(mut told, now[told.len()..]) }
+            }
+            let name = ""
+            for part in f.split("/") { name = part.clone() }
+            let b: Vec<u8> = []
+            for v in told {
+                let u = ears.num.bits8(ears.num.all8(v)).lane(0).to_u32()
+                for i in 0u32..4 { b.push(((u >> (8 * i)) & 255).to_u8()) }
+            }
+            std.sys.Fs.write("${a[3]}/$name.f32", b)?
+            std.sys.Stdio.eprintln("$name: ${x.len() / 16000} s of voice, ${std.text.fmt_f64_fixed(all / 1000.0, 1)} s of work, a step ${std.text.fmt_f64_fixed(all / (x.len() / step + 1).to_f64(), 0)} ms, at most ${std.text.fmt_f64_fixed(most, 0)} ms")
+        }
+    }
+}

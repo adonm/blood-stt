@@ -78,34 +78,53 @@ const EDGE: u64 = 10
 /// written twice.
 const EARLY: u64 = 100
 
-/// With one that does not: the sound is cut where people change, and each part is written by itself.
-pub fn by_pieces(chances: [f32], write: [(u64, u64)] -> Vec<str>) -> Vec<ears.any.Line> {
+/// A part of the sound to write by itself: who has the floor from one hundredth of a second to another, and the frames of 40 ms
+/// to hear for it.
+pub struct Part { pub who: u64, pub from: u64, pub to: u64, pub a: u64, pub b: u64 }
+
+/// The sound, cut where people change; and at a breath (0.3 s) in what one person says for longer than `most`, when it is not 0.
+pub fn parts(chances: [f32], most: u64) -> Vec<Part> {
     let floor = ears.who.floor(chances)
     let turns = ears.who.turns(chances)
-    let cuts: Vec<ears.who.Turn> = []
+    let out: Vec<Part> = []
     for i in 0..floor.len() {
         if floor[i] is .Some(k) {
-            let n = cuts.len()
-            if n > 0 && cuts[n - 1].who == k && i - cuts[n - 1].to < PAUSE { cuts[n - 1].to = i + 1 } else { cuts.push(ears.who.Turn { who: k, from: i, to: i + 1 }) }
+            let n = out.len()
+            let goes_on = n > 0 && out[n - 1].who == k && i - out[n - 1].to < PAUSE && !(most > 0 && i - out[n - 1].to >= BREATH && out[n - 1].to - out[n - 1].from >= most)
+            if goes_on { out[n - 1].to = i + 1 } else { out.push(Part { who: k, from: i, to: i + 1, a: 0, b: 0 }) }
         }
     }
-    let pieces: Vec<(u64, u64)> = []
-    for c in cuts {
+    for i in 0..out.len() {
+        let c = out[i]
         // it may have started while another was still speaking
         let from = c.from
-        for t in turns { if t.who == c.who && t.from < c.from && t.to > c.from { from = std.num.max(t.from, if c.from > EARLY { c.from - EARLY } else { 0 }) } }
-        pieces.push(((if from > EDGE { from - EDGE } else { 0 }) / 4, (c.to + EDGE + 3) / 4))
+        for t in turns { if t.who == c.who && t.from < c.from && t.to > c.from && (i == 0 || out[i - 1].who != c.who) { from = std.num.max(t.from, if c.from > EARLY { c.from - EARLY } else { 0 }) } }
+        out[i].a = (if from > EDGE { from - EDGE } else { 0 }) / 4
+        out[i].b = (c.to + EDGE + 3) / 4
     }
-    let said = write(pieces)
+    out
+}
+const BREATH: u64 = 30
+
+/// With one that does not: the sound is cut where people change, and each part is written by itself.
+pub fn by_pieces(chances: [f32], write: [(u64, u64)] -> Vec<str>) -> Vec<ears.any.Line> {
+    let all = parts(chances, 0)
+    let pieces: Vec<(u64, u64)> = []
+    for p in all { pieces.push((p.a, p.b)) }
+    lines_of(all, write(pieces))
+}
+
+/// The parts and what is said in each, a line each time another person goes on.
+pub fn lines_of(all: [Part], said: [str]) -> Vec<ears.any.Line> {
     let out: Vec<ears.any.Line> = []
-    for i in 0..cuts.len() {
+    for i in 0..all.len() {
         if said[i] == "" { continue }
         let n = out.len()
-        let (from, to) = (cuts[i].from.to_f64() / 100.0, cuts[i].to.to_f64() / 100.0)
-        if n > 0 && out[n - 1].who == cuts[i].who + 1 {
+        let (from, to) = (all[i].from.to_f64() / 100.0, all[i].to.to_f64() / 100.0)
+        if n > 0 && out[n - 1].who == all[i].who + 1 {
             out[n - 1].words = "${out[n - 1].words} ${said[i]}"
             out[n - 1].to = to
-        } else { out.push(ears.any.Line { who: cuts[i].who + 1, from, to, words: said[i].clone() }) }
+        } else { out.push(ears.any.Line { who: all[i].who + 1, from, to, words: said[i].clone() }) }
     }
     out
 }

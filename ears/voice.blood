@@ -95,6 +95,13 @@ fn Voice.take(mut v: Voice, all: [ears.session.Event]) {
     }
 }
 
+/// The words to show, and when each is said.
+pub fn Voice.timed(v: Voice) -> Vec<ears.text.Word> {
+    let out: Vec<ears.text.Word> = []
+    for w in v.shown { out.push(ears.text.Word { w: w.text.clone(), t: w.start, te: w.end, tw: w.end, ts: Vec.new(), join: w.join, language: "" }) }
+    out
+}
+
 /// The words to show, as one text.
 pub fn Voice.words(v: Voice) -> str {
     let out = ""

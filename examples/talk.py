@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Talks with blood-stt as an app does, at the speed of the voice, and prints each line with its time.
 
-    python3 examples/talk.py <blood-stt> <recognizer> <silero_vad> <tinylid> <language> <voice.wav>
+    python3 examples/talk.py <blood-stt> <recognizer> <silero_vad> <tinylid> <language> <voice.wav> [who=<model>]
 
 The WAV has one channel of 16 bits at 16,000 samples a second. Nothing to install but Python.
 """
@@ -15,12 +15,12 @@ def message(to, kind, body=b""):
 
 
 def main():
-    program, recognizer, vad, lid, language, voice = sys.argv[1:]
+    program, recognizer, vad, lid, language, voice, *who = sys.argv[1:]
     with wave.open(voice) as w:
         if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, 16000):
             sys.exit("One channel of 16 bits at 16,000 samples a second is needed.")
         sound = w.readframes(w.getnframes())
-    ears = subprocess.Popen([program, recognizer, vad, lid], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    ears = subprocess.Popen([program, recognizer, vad, lid, *who], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     ready = ears.stdout.readline().decode().strip()
     print(ready)
     if '"ready"' not in ready:

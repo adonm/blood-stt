@@ -42,3 +42,12 @@ test "both are heard when they speak at once" {
     assert f[150] is .Some(0)
     assert f[250] is .Some(1)
 }
+
+test "what one person says for long is cut at a breath" {
+    let c = two(4000, [(0, 0, 1600), (0, 1640, 1700), (0, 1750, 3000)])
+    assert parts(c, 0).len() == 1
+    let p = parts(c, 1500)
+    assert p.len() == 2
+    assert p[0].to == 1600 && p[1].from == 1640 && p[1].to == 3000
+    assert lines_of(p, ["one", "two"]).len() == 1
+}

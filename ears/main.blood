@@ -1,5 +1,6 @@
 //! `blood-stt <recognizer> <voice detector> <language detector>`: sound comes in on standard input,
-//! words go out on standard output, a line of JSON each time something is known. See README.md.
+//! words go out on standard output, a line of JSON each time something is known. See README.md. With `who=<model>` after these, it
+//! also tells who says what.
 //! `blood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] <wav>...` writes down whole files instead,
 //! with who says what when it has the model that tells people apart.
 //!
@@ -77,6 +78,8 @@ fn quoted(s: str) -> str {
 struct Now {
     n: u32,
     voice: ears.any.Voice,
+    /// In its place when people are told apart: one, or none.
+    crowd: Vec<ears.any.Crowd>,
     /// Its first 20 seconds, and how much of them the language was asked about.
     sound: Vec<f32>,
     asked: u64,
@@ -97,11 +100,23 @@ struct Work {
 const STEP: u64 = 24000
 const ENOUGH: u64 = 320000
 
-fn Work.hear(mut w: Work, m: ears.any.Model, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+/// The words, and who says what once there are several people.
+fn Now.tell(now: Now) needs { std.sys.Stdio, std.sys.Process } {
+    if now.crowd.len() == 0 { say(now.n, "\"words\":${quoted(now.voice.words())}"); return }
+    let (all, lines) = ("", "")
+    for l in now.crowd[0].lines {
+        if all.len() > 0 { all.push(" "); lines.push(",") }
+        all.push(l.words)
+        lines.push("{\"speaker\":${l.who},\"words\":${quoted(l.words)}}")
+    }
+    say(now.n, if now.crowd[0].people() > 1 { "\"words\":${quoted(all)},\"lines\":[$lines]" } else { "\"words\":${quoted(all)}" })
+}
+
+fn Work.hear(mut w: Work, mut m: ears.any.Model, who: [ears.who.Who], ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     let x = std.mem.take(mut w.sound)
     if x.len() == 0 { return }
     if w.now.len() == 0 { return }
-    if w.now[0].voice.hear(m, x) { say(w.now[0].n, "\"words\":${quoted(w.now[0].voice.words())}") }
+    if if who.len() > 0 { w.now[0].crowd[0].hear(mut m, who[0], x) } else { w.now[0].voice.hear(m, x) } { w.now[0].tell() }
     if w.now[0].sound.len() >= ENOUGH { return }
     ears.num.append(mut w.now[0].sound, x)
     if w.now[0].sound.len() >= w.now[0].asked + STEP && !w.now[0].asking && !w.now[0].told { w.now[0].ask(ask) }
@@ -134,10 +149,10 @@ fn Work.wait(mut w: Work, inbox: std.sync.Channel<In>) needs { std.sys.Stdio, st
     }
 }
 
-fn Work.end(mut w: Work, m: ears.any.Model, inbox: std.sync.Channel<In>, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+fn Work.end(mut w: Work, mut m: ears.any.Model, who: [ears.who.Who], inbox: std.sync.Channel<In>, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if w.now.len() == 0 { return }
     let n = w.now[0].n
-    if w.now[0].voice.end(m) { say(n, "\"words\":${quoted(w.now[0].voice.words())}") }
+    if if who.len() > 0 { w.now[0].crowd[0].end(mut m, who[0]) } else { w.now[0].voice.end(m) } { w.now[0].tell() }
     w.wait(inbox)
     if !w.now[0].told { w.now[0].ask(ask) }
     w.wait(inbox)
@@ -145,7 +160,7 @@ fn Work.end(mut w: Work, m: ears.any.Model, inbox: std.sync.Channel<In>, ask: st
     w.now.clear()
 }
 
-fn work(mut m: ears.any.Model, inbox: std.sync.Channel<In>, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+fn work(mut m: ears.any.Model, who: [ears.who.Who], inbox: std.sync.Channel<In>, ask: std.sync.Sink<Question>) needs { ears.card.Cards, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     let w = Work { now: Vec.new(), sound: Vec.new(), later: Vec.new() }
     loop {
         let all = std.mem.take(mut w.later)
@@ -156,25 +171,27 @@ fn work(mut m: ears.any.Model, inbox: std.sync.Channel<In>, ask: std.sync.Sink<Q
                 .Sound(x) => ears.num.append(mut w.sound, x)
                 .Found(n, what) => w.found(n, what)
                 .End => {
-                    w.hear(m, ask)
-                    w.end(m, inbox, ask)
+                    w.hear(mut m, who, ask)
+                    w.end(mut m, who, inbox, ask)
                 }
                 .Voice(n, code) => {
-                    w.hear(m, ask)
+                    w.hear(mut m, who, ask)
                     w.now.clear()
                     if ears.any.Voice.new(mut m, code) is .Some(voice) {
-                        w.now.push(Now { n, voice, sound: Vec.new(), asked: 0, asking: false, told: false })
+                        let crowd: Vec<ears.any.Crowd> = []
+                        if who.len() > 0 { if ears.any.Crowd.new(m, code) is .Some(c) { crowd.push(c) } else { say(n, "\"wrong\":\"this model must be told the language\""); continue } }
+                        w.now.push(Now { n, voice, crowd, sound: Vec.new(), asked: 0, asking: false, told: false })
                     } else {
                         say(n, "\"wrong\":${quoted("no $code in this file")}")
                     }
                 }
                 .Over => {
-                    w.hear(m, ask)
+                    w.hear(mut m, who, ask)
                     return
                 }
             }
         }
-        w.hear(m, ask)
+        w.hear(mut m, who, ask)
     }
 }
 
@@ -199,11 +216,16 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         } }
         std.sys.Process.exit(if ok { 0 } else { 1 })
     }
-    if a.len() != 3 {
-        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector>\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] <wav>...")
+    if a.len() != 3 && !(a.len() == 4 && a[3].starts_with("who=")) {
+        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector> [who=<model>]\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] <wav>...")
         std.sys.Process.exit(2)
     }
     let (m, guesser) = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { load(a)? } } catch { e => {
+        say(0, "\"wrong\":${quoted(e.why)}")
+        std.sys.Process.exit(1)
+        return
+    } }
+    let who = try { provide { std.tasks.PoolTasks, ears.par.Few(4) } { if a.len() > 3 { [ears.who.open(a[3].replace("who=", ""))?].to_vec() } else { Vec.new() } } } catch { e => {
         say(0, "\"wrong\":${quoted(e.why)}")
         std.sys.Process.exit(1)
         return
@@ -225,7 +247,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
     if ready {
         provide { std.tasks.PoolTasks } {
             let half = std.tasks.Tasks.width() / 2
-            provide { ears.par.Few(if half < 1 { 1 } else if half > 4 { 4 } else { half }), ears.card.Cards.No } { work(mut m, inbox, ask) }
+            provide { ears.par.Few(if half < 1 { 1 } else if half > 4 { 4 } else { half }), ears.card.Cards.No } { work(mut m, who, inbox, ask) }
         }
     } else {
         say(0, "\"wrong\":\"no more threads\"")
