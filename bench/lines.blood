@@ -1,0 +1,26 @@
+//! Who says what in whole files: `lines <recognizer> <voice detector> <who> <language or -> <threads> <out folder> <wav>...`
+//! writes a file of lines for each: person, from, to, words.
+namespace bench.lines
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[4])?), ears.card.Cards.No } {
+        let m = ears.any.open(a[0], ears.voice.read(a[1])?)?
+        let w = ears.who.open(a[2])?
+        for f in a[6..] {
+            let x = ears.voice.sound(f)?
+            let t0 = std.sys.Clock.now()
+            let r = ears.who.Room.new()
+            w.hear(mut r, x, true)
+            let t1 = std.sys.Clock.now()
+            let lines = m.lines(x, if a[3] == "-" { "" } else { a[3].clone() }, r.chances)?
+            let t2 = std.sys.Clock.now()
+            let name = ""
+            for part in f.split("/") { name = part.clone() }
+            let out = ""
+            for l in lines { out.push("${l.who}\t${std.text.fmt_f64_fixed(l.from, 2)}\t${std.text.fmt_f64_fixed(l.to, 2)}\t${l.words}\n") }
+            std.sys.Fs.write("${a[5]}/$name.txt", std.bytes.of_str(out))?
+            std.sys.Stdio.eprintln("$name: ${x.len() / 16000} s of voice, who in ${(t1 - t0) / 1000000} ms, what in ${(t2 - t1) / 1000000} ms")
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! `blood-stt <recognizer> <voice detector> <language detector>`: sound comes in on standard input,
 //! words go out on standard output, a line of JSON each time something is known. See README.md.
-//! `blood-stt file <recognizer> <voice detector> [language=fr] <wav>...` writes down whole files instead.
+//! `blood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] <wav>...` writes down whole files instead,
+//! with who says what when it has the model that tells people apart.
 //!
 //! Three threads: one reads, one finds the language, and this one hears and writes.
 namespace ears.main
@@ -199,7 +200,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         std.sys.Process.exit(if ok { 0 } else { 1 })
     }
     if a.len() != 3 {
-        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector>\nblood-stt file <recognizer> <voice detector> [language=fr] <wav>...")
+        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector>\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] <wav>...")
         std.sys.Process.exit(2)
     }
     let (m, guesser) = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { load(a)? } } catch { e => {
@@ -272,16 +273,28 @@ fn answer(move e: Ear) needs { std.tasks.Tasks } {
     to.release()
 }
 
-/// Whole files, one after the other: their words, a line each.
+/// Whole files, one after the other: their words, a line each; or, with `who=`, a line each time another person speaks.
 fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { ears.tensors.Wrong } {
     let m = ears.any.open(a[0], ears.voice.read(a[1])?)?
     let code = ""
+    let who: Vec<ears.who.Who> = []
     for f in a[2..] {
         if f.starts_with("language=") {
             code = f.replace("language=", "")
             continue
         }
-        let words = m.words(ears.voice.sound(f)?, code)?
+        if f.starts_with("who=") {
+            who = [ears.who.open(f.replace("who=", ""))?]
+            continue
+        }
+        let x = ears.voice.sound(f)?
+        if who.len() > 0 {
+            let room = ears.who.Room.new()
+            who[0].hear(mut room, x, true)
+            for l in m.lines(x, code, room.chances)? { std.sys.Stdio.write_out("Speaker ${l.who}: ${l.words}\n") catch { _ => return } }
+            continue
+        }
+        let words = m.words(x, code)?
         std.sys.Stdio.write_out("$words\n") catch { _ => return }
     }
 }

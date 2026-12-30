@@ -117,6 +117,11 @@ fn tongue(words: [ears.text.Word]) -> str {
     best
 }
 
+/// What is said in each of the pieces of `x`, from one frame of 40 ms to another, each heard by itself.
+pub fn Large.each(m: Large, x: [f32], pieces: [(u64, u64)]) -> Vec<str> needs { ears.card.Cards, std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(pieces, 1) { p => m.words(x[p.0 * FRAME..std.num.min(p.1 * FRAME, x.len())]) }
+}
+
 fn text(words: [ears.text.Word]) -> str {
     let out = ""
     for w in words {

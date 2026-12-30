@@ -1,0 +1,28 @@
+//! Who speaks when, next to the original: `who <model> <threads> <out folder> <wav>...` writes the chances of each
+//! file (floats, eight for each 10 ms) and how long it took.
+namespace bench.who
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(std.num.parse_u64(a[1])?) } {
+        let t0 = std.sys.Clock.now()
+        let m = ears.who.open(a[0])?
+        std.sys.Stdio.eprintln("load ${(std.sys.Clock.now() - t0) / 1000000} ms")
+        for f in a[3..] {
+            let x = ears.voice.sound(f)?
+            let t1 = std.sys.Clock.now()
+            let r = ears.who.Room.new()
+            m.hear(mut r, x, true)
+            let took = (std.sys.Clock.now() - t1) / 1000000
+            let name = ""
+            for part in f.split("/") { name = part.clone() }
+            let b: Vec<u8> = []
+            for v in r.chances {
+                let u = ears.num.bits8(ears.num.all8(v)).lane(0).to_u32()
+                for i in 0u32..4 { b.push(((u >> (8 * i)) & 255).to_u8()) }
+            }
+            std.sys.Fs.write("${a[2]}/$name.f32", b)?
+            std.sys.Stdio.eprintln("$name: ${x.len() / 16000} s of voice in $took ms")
+        }
+    }
+}

@@ -41,6 +41,8 @@ made public:
   from the kernels of [Vein](https://github.com/aidengeungeun/vein), by Aiden Kim, MIT. The text of the kernels is ours.
 - **Writing many pieces of a recording at once on the graphics card**, cut where nobody speaks: the idea comes from
   [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood) (MIT). None of its code is here.
+- **Telling people apart** (`ears/who.blood`): NVIDIA's Nemotron 3 Diarization, from its page and from the code published in
+  [transformers](https://github.com/huggingface/transformers) (Apache-2.0).
 - **Cohere's design**, in the code Cohere and Hugging Face published in
   [transformers](https://github.com/huggingface/transformers) (Apache-2.0).
 
@@ -85,6 +87,7 @@ They are **not** in this repository, nor in the program. They are read from wher
 | The recognizers (`*.tzf.gz`) and the language detector (`tinylid.bin.gz`) | [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | Apache-2.0 |
 | The voice detector (`silero_vad.onnx.gz`) | [Silero VAD](https://github.com/snakers4/silero-vad), Silero Team, in the same place | MIT |
 | Parakeet TDT 0.6B v2 and v3, Canary 1B v2 | NVIDIA, GGUF files by [handy-computer](https://huggingface.co/handy-computer) | CC BY 4.0 |
+| [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | NVIDIA | OpenMDW-1.1 |
 | Cohere Transcribe 2 Nano | Cohere, GGUF file by handy-computer | Apache-2.0 |
 | Parakeet Ultra | Moondream, GGUF file by handy-computer | CC BY 4.0 |
 | Whisper | OpenAI, GGUF files by handy-computer | MIT for large-v3-turbo, Apache-2.0 for the others, as their pages say |

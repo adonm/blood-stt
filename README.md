@@ -293,6 +293,18 @@ curl -fLO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolv
 out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz voice.wav
 ```
 
+**Who says what.** With one more file (107 MB), each line begins with who speaks, up to eight people, whatever the engine:
+
+```sh
+curl -LO https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/main/Nemotron-3-Diarization.q8_0.gguf
+out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz who=Nemotron-3-Diarization.q8_0.gguf meeting.wav
+
+Speaker 1: Shall we start?
+Speaker 2: Yes, I am ready.
+```
+
+It knows voices apart, not names. When two people talk at once, both are noticed, but about four words in ten are lost.
+
 | Engine | Files it reads | Where they are |
 | --- | --- | --- |
 | TinyASR | `.tzf`, `.tzf.gz` | [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models) |
