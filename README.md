@@ -327,7 +327,7 @@ curl -fLO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolv
 out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz voice.wav
 ```
 
-`offsets=0,427,853` hears a file three times, each time with a little more silence before it, and keeps the words most of the hearings agree on. It takes about half as long again for short files, up to three times as long for long ones, and helps when the voice is hard to make out: see [the numbers](https://github.com/forktheseguys/blood-stt/pull/3). `rms=-20` brings a recording to a given loudness first. Both are by [Navin Ramachandran](https://github.com/navin1976), and so are the Parakeet models with a CTC head, in English: [0.6B](https://huggingface.co/handy-computer/parakeet-ctc-0.6b-gguf), [1.1B](https://huggingface.co/handy-computer/parakeet-ctc-1.1b-gguf).
+`offsets=0,427,853` hears a file three times, each time with a little more silence before it, and keeps the words most of the hearings agree on. It takes about half as long again for short files, up to three times as long for long ones, and helps when the voice is hard to make out: see [the numbers](https://github.com/forktheseguys/blood-stt/pull/3). `rms=-20` brings a recording to a given loudness first. `beam=8` runs CTC prefix beam search on Parakeet CTC models instead of greedy decoding. Both are by [Navin Ramachandran](https://github.com/navin1976), and so are the Parakeet models with a CTC head, in English: [0.6B](https://huggingface.co/handy-computer/parakeet-ctc-0.6b-gguf), [1.1B](https://huggingface.co/handy-computer/parakeet-ctc-1.1b-gguf).
 
 | Engine | Files it reads | Where they are |
 | --- | --- | --- |

@@ -512,6 +512,172 @@ pub fn ctc_greedy(logits: [f32], t: u64, blank: u64) -> Vec<ears.model.Token> {
     out
 }
 
+const CTC_NEG_INF: f32 = -1000000000.0
+
+fn log_add(a: f32, b: f32) -> f32 {
+    if a <= CTC_NEG_INF * 0.5 { return b }
+    if b <= CTC_NEG_INF * 0.5 { return a }
+    if a > b { a + (1.0 + (b - a).to_f64().exp()).ln().to_f32() } else { b + (1.0 + (a - b).to_f64().exp()).ln().to_f32() }
+}
+
+struct CtcHyp {
+    ids: Vec<u32>,
+    frames: Vec<u64>,
+    pb: f32,
+    pnb: f32,
+}
+
+fn ctc_key(ids: [u32]) -> str {
+    let s = ""
+    for id in ids {
+        if s.len() > 0 { s.push(",") }
+        s.push("$id")
+    }
+    s
+}
+
+/// Prefix beam search for CTC logits (`t` frames x `blank + 1` classes).
+/// Sums log-probabilities across equivalent blank/repeat alignments and returns the top beam.
+pub fn ctc_beam(logits: [f32], t: u64, blank: u64, beam_size: u64) -> Vec<ears.model.Token> {
+    if beam_size <= 1 || t == 0 { return ctc_greedy(logits, t, blank) }
+    let stride = blank + 1
+    let beams = Vec.new<CtcHyp>()
+    beams.push(CtcHyp { ids: Vec.new(), frames: Vec.new(), pb: 0.0, pnb: CTC_NEG_INF })
+    let lp = Vec.filled<f32>(stride, 0.0)
+    let cand_ids = Vec.new<u64>()
+
+    for frame in 0..t {
+        let row = logits[frame * stride..(frame + 1) * stride]
+        let m = row[0]
+        for v in row { if v > m { m = v } }
+        let sum: f64 = 0.0
+        for v in row { sum += (v - m).to_f64().exp() }
+        let lse = m + sum.ln().to_f32()
+        for c in 0..stride { lp[c] = row[c] - lse }
+
+        // Keep top-K tokens within 12 nats of the frame peak (plus blank)
+        cand_ids.clear()
+        let cutoff = lp[best_of(lp)] - 12.0
+        for c in 0..stride {
+            if c == blank || lp[c] >= cutoff { cand_ids.push(c) }
+        }
+        let max_k = beam_size * 2 + 1
+        if cand_ids.len() > max_k {
+            // Selection-sort top max_k by log-prob
+            for a in 0..max_k {
+                let best = a
+                for b in a + 1..cand_ids.len() {
+                    if lp[cand_ids[b]] > lp[cand_ids[best]] { best = b }
+                }
+                let tmp = cand_ids[a]
+                cand_ids[a] = cand_ids[best]
+                cand_ids[best] = tmp
+            }
+            cand_ids.truncate(max_k)
+        }
+
+        let next = Vec.new<CtcHyp>()
+        let idx_map = Map.new<str, u64>()
+        for h in beams {
+            let ptot = log_add(h.pb, h.pnb)
+            let hkey = ctc_key(h.ids)
+            for c in cand_ids {
+                let lpc = lp[c]
+                if c == blank {
+                    let pos = idx_map.get(hkey) catch { _ => {
+                        let p = next.len()
+                        next.push(CtcHyp { ids: h.ids.clone(), frames: h.frames.clone(), pb: CTC_NEG_INF, pnb: CTC_NEG_INF })
+                        idx_map.insert(hkey.clone(), p)
+                        p
+                    } }
+                    next[pos].pb = log_add(next[pos].pb, ptot + lpc)
+                } else {
+                    let cid = c.to_u32()
+                    let same_end = h.ids.len() > 0 && h.ids[h.ids.len() - 1] == cid
+                    if same_end {
+                        // Repeat without separating blank stays on same prefix
+                        let pos = idx_map.get(hkey) catch { _ => {
+                            let p = next.len()
+                            next.push(CtcHyp { ids: h.ids.clone(), frames: h.frames.clone(), pb: CTC_NEG_INF, pnb: CTC_NEG_INF })
+                            idx_map.insert(hkey.clone(), p)
+                            p
+                        } }
+                        next[pos].pnb = log_add(next[pos].pnb, h.pnb + lpc)
+                        // Extension after blank appends a new token
+                        if h.pb > CTC_NEG_INF * 0.5 {
+                            let nids = h.ids.clone()
+                            nids.push(cid)
+                            let nkey = ctc_key(nids)
+                            let epos = idx_map.get(nkey) catch { _ => {
+                                let nf = h.frames.clone()
+                                nf.push(frame)
+                                let p = next.len()
+                                next.push(CtcHyp { ids: nids, frames: nf, pb: CTC_NEG_INF, pnb: CTC_NEG_INF })
+                                idx_map.insert(nkey, p)
+                                p
+                            } }
+                            next[epos].pnb = log_add(next[epos].pnb, h.pb + lpc)
+                        }
+                    } else {
+                        let nids = h.ids.clone()
+                        nids.push(cid)
+                        let nkey = ctc_key(nids)
+                        let epos = idx_map.get(nkey) catch { _ => {
+                            let nf = h.frames.clone()
+                            nf.push(frame)
+                            let p = next.len()
+                            next.push(CtcHyp { ids: nids, frames: nf, pb: CTC_NEG_INF, pnb: CTC_NEG_INF })
+                            idx_map.insert(nkey, p)
+                            p
+                        } }
+                        next[epos].pnb = log_add(next[epos].pnb, ptot + lpc)
+                    }
+                }
+            }
+        }
+
+        // Keep top beam_size hypotheses
+        let keep = if next.len() < beam_size { next.len() } else { beam_size }
+        for a in 0..keep {
+            let best = a
+            let best_s = log_add(next[a].pb, next[a].pnb)
+            for b in a + 1..next.len() {
+                let s = log_add(next[b].pb, next[b].pnb)
+                if s > best_s {
+                    best = b
+                    best_s = s
+                }
+            }
+            if best != a {
+                let tmp = next[a].clone()
+                next[a] = next[best].clone()
+                next[best] = tmp
+            }
+        }
+        beams.clear()
+        for a in 0..keep { beams.push(next[a].clone()) }
+    }
+
+    let out: Vec<ears.model.Token> = []
+    if beams.len() == 0 { return out }
+    let top = beams[0]
+    for i in 0..top.ids.len() {
+        out.push(ears.model.Token { id: top.ids[i], frame: top.frames[i], logp: 0.0 })
+    }
+    out
+}
+
+/// What is said in `sound`, using CTC prefix beam search of width `beam` when the model has a CTC head.
+pub fn Fast.hear_beam(m: Fast, sound: [f32], beam: u64) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
+    if sound.len() < HOP * DOWN { return Vec.new() }
+    let (rows, t) = m.ear.hear(sound)
+    if m.ctc.len() > 0 && beam > 1 {
+        let logits = m.ctc[0].apply(rows, t)
+        return ctc_beam(logits, t, m.blank, beam)
+    }
+    m.written(rows, t)
+}
+
 /// The same, once the encoder made `t` rows of the sound.
 pub fn Fast.written(m: Fast, rows: [f32], t: u64) -> Vec<ears.model.Token> needs { std.tasks.Tasks } {
     if m.ctc.len() > 0 {

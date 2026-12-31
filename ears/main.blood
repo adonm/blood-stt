@@ -221,7 +221,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         std.sys.Process.exit(if ok { 0 } else { 1 })
     }
     if a.len() != 3 && !(a.len() == 4 && a[3].starts_with("who=")) {
-        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector> [who=<model>]\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] [rms=-20] [offsets=0,427,853] <wav>...")
+        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector> [who=<model>]\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] [rms=-20] [offsets=0,427,853] [beam=8] <wav>...")
         std.sys.Process.exit(2)
     }
     let (m, guesser) = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { load(a)? } } catch { e => {
@@ -331,6 +331,13 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
                 if n < 0.0 { fail ears.tensors.Wrong { why: "$f: offset must be non-negative" } }
                 offsets.push(n.to_u64())
             }
+            continue
+        }
+        if f.starts_with("beam=") {
+            let v = f.replace("beam=", "")
+            let n = std.num.parse_f64(v) catch { _ => fail ears.tensors.Wrong { why: "$f: beam must be a positive integer" } }
+            if n < 1.0 { fail ears.tensors.Wrong { why: "$f: beam must be at least 1" } }
+            m.set_beam(n.to_u64())
             continue
         }
         let raw = ears.voice.sound(f)?
