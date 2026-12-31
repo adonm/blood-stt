@@ -113,7 +113,14 @@ fn Cohere.find(m: Cohere, name: str) -> Option<u64> {
 
 /// What is said in `x` (16 kHz, 30 s at most). `language`: a code ("fr"), or "" for it to find.
 pub fn Cohere.hear(m: Cohere, x: [f32], language: str) -> str needs { ears.card.Cards, std.tasks.Tasks } {
+    m.hear_biased(x, language, [])
+}
+
+/// The same, with opt-in hotword / phrase logit biasing.
+pub fn Cohere.hear_biased(m: Cohere, x: [f32], language: str, hotwords: [str]) -> str needs { ears.card.Cards, std.tasks.Tasks } {
     if x.len() < 1280 { return "" }
+    let bias = ears.bias.Bias.new(m.names, hotwords)
+    let st = bias.state()
     let (rows, t) = m.ear.hear(x)
     m.heard.run(mut rows)
     let rows = m.bridge.apply(rows, t)
@@ -129,8 +136,10 @@ pub fn Cohere.hear(m: Cohere, x: [f32], language: str) -> str needs { ears.card.
     }
     let said: Vec<u64> = []
     while said.len() < MOST && !ears.writer.looping(said) {
-        let id = ears.fast.best_of(m.pieces.apply_one(y))
+        let logits = m.pieces.apply_one(y)
+        let id = if bias.is_empty() { ears.fast.best_of(logits) } else { bias.pick(st, logits, .Some(m.end)) }
         if id == m.end { break }
+        if !bias.is_empty() { bias.advance(mut st, id) }
         said.push(id)
         y = m.step(id, at, mut desk)
         at += 1
