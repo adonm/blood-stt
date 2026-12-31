@@ -11,7 +11,13 @@ main() {
     case "$(uname -s) $(uname -m)" in
         "Linux x86_64")
             grep -qw avx2 /proc/cpuinfo || stop "this processor has no AVX2."
-            name=blood-stt-linux-x64 ;;
+            name=blood-stt-linux-x64
+            # two thirds of the time, where the processor can
+            fast=yes
+            for f in avx512f avx512bw avx512cd avx512dq avx512vl avx512ifma avx512vbmi avx512_vbmi2 avx512_vnni avx512_bitalg avx512_vpopcntdq gfni vaes vpclmulqdq sha_ni; do
+                grep -qw $f /proc/cpuinfo || fast=no
+            done
+            [ $fast = no ] || name=$name-avx512 ;;
         "Darwin arm64") name=blood-stt-mac-arm64 ;;
         *) stop "nothing ready made for $(uname -s) $(uname -m)." ;;
     esac
