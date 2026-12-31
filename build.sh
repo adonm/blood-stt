@@ -19,7 +19,7 @@ else
     if [ "$BLOOD_CPU" = native ] && grep -qw avx512_vnni /proc/cpuinfo 2>/dev/null; then vnni=true; fi
     if [ "$(uname -sm)" = "Darwin arm64" ]; then sdot=true; export BLOOD_CPU=apple-m1; fi
 fi
-sed -i.old "s/VNNI: bool = .*/VNNI: bool = $vnni/; s/SDOT: bool = .*/SDOT: bool = $sdot/" ears/cpu.blood && rm ears/cpu.blood.old
+sed -i.old "s/VNNI: bool = .*/VNNI: bool = $vnni/; s/SDOT: bool = .*/SDOT: bool = $sdot/" pkg/ears/ears/cpu.blood && rm pkg/ears/ears/cpu.blood.old
 mkdir -p out
 blood build ears.main.main -o out/blood-stt
 blood build bench.measure.main -o out/measure
