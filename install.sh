@@ -23,8 +23,10 @@ main() {
     esac
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    get "$from/$name.tar.gz" "$tmp/$name.tar.gz"
     get "$from/SHA256SUMS" "$tmp/SHA256SUMS"
+    # a version without the faster program: the one that every processor runs
+    grep -q " $name.tar.gz\$" "$tmp/SHA256SUMS" || name=${name%-avx512}
+    get "$from/$name.tar.gz" "$tmp/$name.tar.gz"
     (cd "$tmp" && grep " $name.tar.gz\$" SHA256SUMS > this && check this) > /dev/null || stop "the download is damaged."
     tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
     mkdir -p "$to"
