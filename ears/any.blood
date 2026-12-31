@@ -25,8 +25,8 @@ pub fn Model.set_beam(mut m: Model, beam: u64) {
 }
 
 /// Attaches a ternary language model for CTC beam rescoring (ignored for non-CTC models).
-pub fn Model.set_lm(mut m: Model, lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32) {
-    if m.large.len() > 0 { m.large[0].set_lm(lm, spm, weight) }
+pub fn Model.set_lm(mut m: Model, lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32, bonus: f32) {
+    if m.large.len() > 0 { m.large[0].set_lm(lm, spm, weight, bonus) }
 }
 
 /// What is said in `x` (16 kHz), all at once. `code`: its language ("fr"), or "" when a larger model may find it.

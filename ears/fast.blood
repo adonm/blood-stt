@@ -686,45 +686,51 @@ pub fn ctc_beam(logits: [f32], t: u64, blank: u64, beam_size: u64) -> Vec<ears.m
     hyps[0].tokens.clone()
 }
 
+/// Rescores a list of CTC beam hypotheses with a ternary language model `lm` and SentencePiece `spm`.
+/// Any CTC model can pair `ctc_beam_top` with this helper.
+pub fn ctc_rescore_beams(hyps: [BeamHyp], pieces: [str], lm: ears.tlm.Tlm, spm: ears.tlm.Spm, lm_weight: f32, lm_bonus: f32) -> Vec<ears.model.Token> {
+    if hyps.len() == 0 { return Vec.new() }
+    let best_idx: u64 = 0
+    let best_score: f32 = CTC_NEG_INF
+    let cache = Map.new<str, f32>()
+    for i in 0..hyps.len() {
+        let ws = ears.text.all_words(pieces, hyps[i].tokens, 0.0)
+        let score_ws = Vec.with_capacity<str>(ws.len())
+        for w in ws {
+            let s = if spm.has_upper { w.w.clone() } else { ears.text.norm(w.w) }
+            if s.len() > 0 { score_ws.push(s) }
+        }
+        let text = std.text.join(score_ws, " ")
+        let lm_lp: f32 = cache.get(text) catch { _ => {
+            let s = lm.score_text(text, spm)
+            cache.insert(text.clone(), s)
+            s
+        } }
+        let total = hyps[i].score + lm_weight * lm_lp + lm_bonus * score_ws.len().to_f32()
+        if total > best_score {
+            best_score = total
+            best_idx = i
+        }
+    }
+    hyps[best_idx].tokens.clone()
+}
+
 /// What is said in `sound`, using CTC prefix beam search of width `beam` when the model has a CTC head.
 pub fn Fast.hear_beam(m: Fast, sound: [f32], beam: u64) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
     let no_lm: [ears.tlm.Tlm; 0] = []
     let no_spm: [ears.tlm.Spm; 0] = []
-    m.hear_beam_lm(sound, beam, no_lm, no_spm, 0.25)
+    m.hear_beam_lm(sound, beam, no_lm, no_spm, 0.25, 0.5)
 }
 
 /// Same as `hear_beam`, rescoring the top CTC beam hypotheses with a ternary language model when provided.
-pub fn Fast.hear_beam_lm(m: Fast, sound: [f32], beam: u64, lm: [ears.tlm.Tlm], spm: [ears.tlm.Spm], lm_weight: f32) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
+pub fn Fast.hear_beam_lm(m: Fast, sound: [f32], beam: u64, lm: [ears.tlm.Tlm], spm: [ears.tlm.Spm], lm_weight: f32, lm_bonus: f32) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
     if sound.len() < HOP * DOWN { return Vec.new() }
     let (rows, t) = m.ear.hear(sound)
     if m.ctc.len() > 0 && beam > 1 {
         let logits = m.ctc[0].apply(rows, t)
         if lm.len() > 0 && spm.len() > 0 {
             let hyps = ctc_beam_top(logits, t, m.blank, beam)
-            if hyps.len() == 0 { return Vec.new() }
-            let best_idx: u64 = 0
-            let best_score: f32 = CTC_NEG_INF
-            let cache = Map.new<str, f32>()
-            for i in 0..hyps.len() {
-                let ws = ears.text.all_words(m.pieces, hyps[i].tokens, 0.0)
-                let norm_ws = Vec.with_capacity<str>(ws.len())
-                for w in ws {
-                    let nw = ears.text.norm(w.w)
-                    if nw.len() > 0 { norm_ws.push(nw) }
-                }
-                let text = std.text.join(norm_ws, " ")
-                let lm_lp: f32 = cache.get(text) catch { _ => {
-                    let s = lm[0].score_text(text, spm[0])
-                    cache.insert(text.clone(), s)
-                    s
-                } }
-                let total = hyps[i].score + lm_weight * lm_lp + 0.5f32 * norm_ws.len().to_f32()
-                if total > best_score {
-                    best_score = total
-                    best_idx = i
-                }
-            }
-            return hyps[best_idx].tokens.clone()
+            return ctc_rescore_beams(hyps, m.pieces, lm[0], spm[0], lm_weight, lm_bonus)
         }
         return ctc_beam(logits, t, m.blank, beam)
     }

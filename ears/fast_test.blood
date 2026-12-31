@@ -37,4 +37,8 @@ test "ctc_beam merges equivalent alignments over greedy" {
     assert greedy.len() == 0
     let beam = ears.fast.ctc_beam(logits, 2, 2, 4)
     assert beam.len() == 1 && beam[0].id == 0u32
+
+    let hyps = ears.fast.ctc_beam_top(logits, 2, 2, 4)
+    assert hyps.len() >= 2
+    assert hyps[0].score >= hyps[1].score
 }
