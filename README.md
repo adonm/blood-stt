@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/numbers.webp" width="100%" alt="5 engines, one program and no Python to install. 1.5 MB for the whole program the models are files of yours. 168 ms to write 11.8 s of voice TinyASR, processor only. 4 to 7× less memory than the originals in Python.">
+  <img src="assets/readme/numbers.webp" width="100%" alt="5 engines, one program and no Python to install. 1.7 MB for the whole program on a Mac, the models are files of yours. 168 ms to write 11.8 s of voice TinyASR, processor only. 4 to 7× less memory than the originals in Python.">
 </p>
 
 <a id="five-engines"></a>
