@@ -8,7 +8,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cc=${BLOOD_CC:-clang}
 v=${cc#clang}
-sed -i "s/VNNI: bool = .*/VNNI: bool = false/; s/SDOT: bool = .*/SDOT: bool = true/" pkg/ears/ears/cpu.blood
 BLOOD_CPU=apple-m1 blood build "${2:-ears.main.main}" --target macos-arm64 --emit ir -o "$tmp/ll"
 cd "$tmp"
 sed -n 's/^\([0-9]*-[^ ]*\.ll\) [0-9].*/\1/p' ll/MANIFEST.txt > list

@@ -7,7 +7,6 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cc=${BLOOD_CC:-clang}
-sed -i "s/\(VNNI\|SDOT\): bool = .*/\1: bool = false/" pkg/ears/ears/cpu.blood
 BLOOD_CPU=x86-64-v3 blood build "${2:-ears.main.main}" --target x86_64-pc-windows-msvc --emit ir -o "$tmp/ll"
 sed -n 's/^\([0-9]*-[^ ]*\.ll\) [0-9].*/\1/p' "$tmp/ll/MANIFEST.txt" > "$tmp/list"
 xargs -P4 -I{} "$cc" -c --target=x86_64-w64-windows-gnu -O3 -march=x86-64-v3 -ffp-contract=off -Wno-override-module \

@@ -10,13 +10,12 @@ when=$(git log -1 --format=%ct)
 blood=$(dirname "$(realpath "$(command -v blood)")")
 [ -f "$blood/LICENSE" ] || blood=$HOME/.blood/default
 tmp=$(mktemp -d)
-trap 'git -C "$here" checkout -q pkg/ears/ears/cpu.blood; rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$out" "$tmp"/blood-stt-{linux-x64,linux-x64-avx512,mac-arm64,windows-x64}
 ./build.sh any
 cp out/blood-stt "$tmp/blood-stt-linux-x64/"
 ./build.sh avx512
 cp out/blood-stt "$tmp/blood-stt-linux-x64-avx512/"
-git checkout -q pkg/ears/ears/cpu.blood
 tools/mac.sh "$tmp/blood-stt-mac-arm64/blood-stt"
 tools/windows.sh "$tmp/blood-stt-windows-x64/blood-stt.exe"
 for d in "$tmp"/blood-stt-*; do

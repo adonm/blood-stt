@@ -1,8 +1,13 @@
-//! What the processor this program is built for can do. `build.sh` writes the last lines of this file:
-//! Blood picks the processor when it builds, not when the program runs.
+//! Runtime CPU ISA selection for quantized integer matrix multiplication.
 namespace ears.cpu
 
-/// Whether four byte products can be added to an int32 in one instruction (AVX-512 VNNI).
-pub const VNNI: bool = false
-/// The same for ARM processors (SDOT, 128 bits at a time).
-pub const SDOT: bool = false
+/// Quantized dot-product kernel selected for this machine and build.
+@derive(Copy, Eq)
+pub enum Isa {
+    /// Portable AVX2 / x86-64-v3 widening multiply-add path.
+    Avx2
+    /// AVX-512 VNNI 512-bit (`vpdpbusd`) path (Intel Ice Lake+, AMD Zen 4+).
+    Vnni
+    /// ARMv8.2 SDOT 128-bit dot-product path (Apple Silicon, Linux ARM64).
+    Sdot
+}
