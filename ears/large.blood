@@ -35,8 +35,8 @@ pub struct Large {
     /// CTC prefix beam width for Parakeet CTC models (1 = greedy).
     pub beam: u64,
     /// Optional ternary language model for rescoring CTC beams.
-    lm: Vec<ears.tlm.Tlm>,
-    spm: Vec<ears.tlm.Spm>,
+    pub lm: Vec<ears.tlm.Tlm>,
+    pub spm: Vec<ears.tlm.Spm>,
     lm_weight: f32,
     lm_bonus: f32,
 }
@@ -103,13 +103,19 @@ fn Large.makes_up(m: Large) -> bool { !(m.kind is .Fast(_)) }
 /// Must `language` be given?
 pub fn Large.must_be_told(m: Large) -> bool { m.kind is .Canary(_) }
 
+/// Does `beam` change what it writes? Only Parakeet with a CTC head.
+pub fn Large.has_beam(m: Large) -> bool { if m.kind is .Fast(f) { f.is_ctc() } else { false } }
+
+/// Can it be given words to favour?
+pub fn Large.has_hotwords(m: Large) -> bool { m.kind is .Fast(_) || m.kind is .Cohere(_) }
+
 /// Sets the CTC prefix beam width when this model is a Parakeet CTC model.
 pub fn Large.set_beam(mut m: Large, beam: u64) { m.beam = beam }
 
 /// Attaches a ternary language model and SentencePiece tokenizer for CTC beam rescoring.
-pub fn Large.set_lm(mut m: Large, lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32, bonus: f32) {
-    m.lm = [lm.clone()]
-    m.spm = [spm.clone()]
+pub fn Large.set_lm(mut m: Large, move lm: ears.tlm.Tlm, move spm: ears.tlm.Spm, weight: f32, bonus: f32) {
+    m.lm = [lm]
+    m.spm = [spm]
     m.lm_weight = weight
     m.lm_bonus = bonus
 }

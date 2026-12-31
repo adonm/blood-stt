@@ -327,7 +327,12 @@ curl -fLO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolv
 out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz voice.wav
 ```
 
-`offsets=0,427,853` hears a file three times, each time with a little more silence before it, and keeps the words most of the hearings agree on. It takes about half as long again for short files, up to three times as long for long ones, and helps when the voice is hard to make out: see [the numbers](https://github.com/forktheseguys/blood-stt/pull/3). `rms=-20` brings a recording to a given loudness first. `beam=8` runs CTC prefix beam search on Parakeet CTC models instead of greedy decoding. `lm=<file.tlm1[.gz]> lm_spm=<spm.model> [lm_weight=0.25] [lm_bonus=0.5]` adds a small ternary causal language model (`TLM1`) to rescore CTC beams and break disagreements between offset passes. Both are by [Navin Ramachandran](https://github.com/navin1976), and so are the Parakeet models with a CTC head, in English: [0.6B](https://huggingface.co/handy-computer/parakeet-ctc-0.6b-gguf), [1.1B](https://huggingface.co/handy-computer/parakeet-ctc-1.1b-gguf).
+`offsets=0,427,853` hears a file three times, each time with a little more silence before it, and keeps the words most of the hearings agree on. It takes about half as long again for short files, up to three times as long for long ones, and helps when the voice is hard to make out: see [the numbers](https://github.com/forktheseguys/blood-stt/pull/3). `rms=-20` brings a recording to a given loudness first. Both are by [Navin Ramachandran](https://github.com/navin1976), and so are the Parakeet models with a CTC head, in English ([0.6B](https://huggingface.co/handy-computer/parakeet-ctc-0.6b-gguf), [1.1B](https://huggingface.co/handy-computer/parakeet-ctc-1.1b-gguf)), and what goes with them:
+
+- `beam=8` keeps the eight likeliest texts as it goes, rather than the likeliest piece each time.
+- `lm=miskal-en-lm.tlm lm_spm=spm-en-1024-v1.model` has a small language model choose among them, 2 MB, made of -1, 0 and 1 (`TLM1` and `TLM2` files, such as those of [miskal-en](https://huggingface.co/freyavoice/miskal-en)). `lm_weight=0.25` and `lm_bonus=0.5` set how much it weighs, and how much a word more is worth. With `offsets=`, and any engine, it settles what the hearings do not agree on.
+
+`hotwords=Fauchelevent,Shahrazad` favours names and words you expect, with Parakeet and Cohere Transcribe. It is by [Adon Metcalfe](https://github.com/adonm). Keep to those that may well be said: a long list costs a few words elsewhere.
 
 | Engine | Files it reads | Where they are |
 | --- | --- | --- |

@@ -3,7 +3,7 @@ namespace ears.bias_test
 
 test "hotword tokenization and prefix continuation boost" {
     let pieces = ["<unk>", "▁Vo", "Cat", "cat", "▁Lark", "▁Ad", "on", "▁other"]
-    let bias = ears.bias.Bias.new(pieces, ["VoCat", "Lark", "Adon"])
+    let bias = ears.bias.Bias.with_weights(pieces, ["VoCat", "Lark", "Adon"], 1.5, 3.5)
     assert !bias.is_empty()
 
     let st = bias.state()
@@ -32,4 +32,21 @@ test "empty hotwords never alters argmax" {
     let st = bias.state()
     let logits = [0.1f32, 2.5, 1.2]
     assert bias.pick(st, logits, .Some(0)) == 1
+}
+
+test "a phrase is followed however it is cut into pieces" {
+    let pieces = ["<unk>", "▁L", "ar", "k", "▁La", "rk", "▁", "x"]
+    let bias = ears.bias.Bias.with_weights(pieces, ["lark", "zz"], 1.0, 3.0)
+    let st = bias.state()
+    // "▁La" then "rk", rather than the longest pieces first: both are ways to write it
+    assert bias.pick(st, [0.0f32, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.4], .None) == 1
+    bias.advance(mut st, 1)
+    assert bias.pick(st, [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.9], .None) == 2
+    bias.advance(mut st, 2)
+    assert bias.pick(st, [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.9], .None) == 3
+    // another piece, and it is over
+    bias.advance(mut st, 7)
+    assert bias.pick(st, [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.9], .None) == 7
+    // no piece can write "zz"
+    assert ears.bias.Bias.new(pieces, ["zz"]).is_empty()
 }

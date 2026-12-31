@@ -490,6 +490,9 @@ pub fn best_of(x: [f32]) -> u64 {
     0
 }
 
+/// Has it a CTC head, the only one a beam search goes with?
+pub fn Fast.is_ctc(m: Fast) -> bool { m.ctc.len() > 0 }
+
 /// The pieces of words said in `sound` (16 kHz), the likeliest one each time.
 pub fn Fast.hear(m: Fast, sound: [f32]) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
     m.hear_biased(sound, [])
@@ -695,9 +698,10 @@ pub fn ctc_beam(logits: [f32], t: u64, blank: u64, beam_size: u64) -> Vec<ears.m
 /// Any CTC model can pair `ctc_beam_top` with this helper.
 pub fn ctc_rescore_beams(hyps: [BeamHyp], pieces: [str], lm: ears.tlm.Tlm, spm: ears.tlm.Spm, lm_weight: f32, lm_bonus: f32) -> Vec<ears.model.Token> {
     if hyps.len() == 0 { return Vec.new() }
-    let best_idx: u64 = 0
-    let best_score: f32 = CTC_NEG_INF
-    let cache = Map.new<str, f32>()
+    // hypotheses that read the same are scored once
+    let known = Map.new<str, u64>()
+    let texts: Vec<Vec<u64>> = []
+    let which = Vec.with_capacity<(u64, u64)>(hyps.len())
     for i in 0..hyps.len() {
         let ws = ears.text.all_words(pieces, hyps[i].tokens, 0.0)
         let score_ws = Vec.with_capacity<str>(ws.len())
@@ -706,12 +710,19 @@ pub fn ctc_rescore_beams(hyps: [BeamHyp], pieces: [str], lm: ears.tlm.Tlm, spm: 
             if s.len() > 0 { score_ws.push(s) }
         }
         let text = std.text.join(score_ws, " ")
-        let lm_lp: f32 = cache.get(text) catch { _ => {
-            let s = lm.score_text(text, spm)
-            cache.insert(text.clone(), s)
-            s
+        let k = known.get(text) catch { _ => {
+            texts.push(spm.encode(text))
+            known.insert(text, texts.len() - 1)
+            texts.len() - 1
         } }
-        let total = hyps[i].score + lm_weight * lm_lp + lm_bonus * score_ws.len().to_f32()
+        which.push((k, score_ws.len()))
+    }
+    if texts.len() == 1 { return hyps[0].tokens.clone() }
+    let lps = lm.score_many(texts)
+    let best_idx: u64 = 0
+    let best_score: f32 = CTC_NEG_INF
+    for i in 0..hyps.len() {
+        let total = hyps[i].score + lm_weight * lps[which[i].0] + lm_bonus * which[i].1.to_f32()
         if total > best_score {
             best_score = total
             best_idx = i
