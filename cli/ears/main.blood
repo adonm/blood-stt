@@ -307,7 +307,17 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
     let use_rms = false
     let rms_db: f64 = -20.0
     let offsets = Vec.new<u64>()
+    let hotwords = Vec.new<str>()
     for f in a[2..] {
+        if f.starts_with("hotwords=") {
+            hotwords.clear()
+            let list = f.replace("hotwords=", "")
+            for part in list.split(",") {
+                let t = part.trim()
+                if !t.is_empty() { hotwords.push(t) }
+            }
+            continue
+        }
         if f.starts_with("language=") {
             code = f.replace("language=", "")
             continue
@@ -344,7 +354,7 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
         }
         let words = if offsets.len() <= 1 {
             let shifted = if offsets.len() == 1 && offsets[0] > 0 { ears.voice.pad_front(x, offsets[0]) } else { x }
-            m.words(shifted, code)?
+            if hotwords.is_empty() { m.words(shifted, code)? } else { m.words_biased(shifted, code, hotwords)? }
         } else {
             m.voted(x, code, offsets)?
         }

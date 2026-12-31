@@ -1,0 +1,176 @@
+//! Opt-in hotword / phrase logit biasing for subword (SentencePiece) ASR decoders.
+//!
+//! When `phrases` is empty, `Bias.is_empty()` is true and callers skip biasing completely
+//! with zero per-step overhead.
+namespace ears.bias
+
+/// Default logit boost for the first subword piece of a hotword phrase.
+pub const DEFAULT_INIT_BOOST: f32 = 1.5
+/// Default logit boost for continuation subword pieces once a phrase prefix matched.
+pub const DEFAULT_CONT_BOOST: f32 = 3.5
+
+struct Phrase {
+    tokens: Vec<u64>,
+}
+
+/// Compiled hotword token sequences reusable across utterances.
+pub struct Bias {
+    phrases: Vec<Phrase>,
+    pub init_boost: f32,
+    pub cont_boost: f32,
+}
+
+/// Per-utterance prefix tracking state.
+pub struct State {
+    pos: Vec<u64>,
+}
+
+fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+/// Tokenizes `phrase` into piece IDs via greedy longest-match over SentencePiece `pieces`.
+/// Prepends U+2581 (`▁`) to word starts to match SentencePiece word-boundary encoding.
+pub fn tokenize(pieces: [str], phrase: str) -> Vec<u64> {
+    let trimmed = phrase.trim()
+    if trimmed.is_empty() { return Vec.new() }
+    let sp = std.bytes.Bytes.with_capacity(trimmed.len() + 12)
+    sp.push_byte(0xE2); sp.push_byte(0x96); sp.push_byte(0x81)
+    let prev_space = true
+    for i in 0..trimmed.len() {
+        let ch = trimmed.byte(i)
+        if ch == ' ' || ch == '\t' || ch == '\n' {
+            if !prev_space {
+                sp.push_byte(0xE2); sp.push_byte(0x96); sp.push_byte(0x81)
+                prev_space = true
+            }
+        } else {
+            sp.push_byte(ch)
+            prev_space = false
+        }
+    }
+    let norm = sp.to_str() catch { _ => return Vec.new() }
+    let ids: Vec<u64> = []
+    let pos: u64 = 0
+    let n = norm.len()
+    while pos < n {
+        let best_id: u64 = std.u64.MAX
+        let best_len: u64 = 0
+        let rest = norm[pos..n]
+        for pid in 0..pieces.len() {
+            let p = pieces[pid]
+            if p.is_empty() || p.starts_with("<|") || p == "<unk>" || p == "<s>" || p == "</s>" { continue }
+            if p.len() > best_len && rest.starts_with(p) {
+                best_len = p.len()
+                best_id = pid
+            }
+        }
+        if best_id == std.u64.MAX || best_len == 0 { return Vec.new() }
+        ids.push(best_id)
+        pos += best_len
+    }
+    ids
+}
+
+fn push_unique(mut dst: Vec<Phrase>, move tokens: Vec<u64>) {
+    if tokens.is_empty() { return }
+    for p in dst {
+        if p.tokens.len() == tokens.len() {
+            let same = true
+            for i in 0..tokens.len() {
+                if p.tokens[i] != tokens[i] { same = false; break }
+            }
+            if same { return }
+        }
+    }
+    dst.push(Phrase { tokens })
+}
+
+/// Builds a `Bias` matcher from `phrases` against vocabulary `pieces` with default weights.
+pub fn Bias.new(pieces: [str], phrases: [str]) -> Bias {
+    Bias.with_weights(pieces, phrases, DEFAULT_INIT_BOOST, DEFAULT_CONT_BOOST)
+}
+
+/// Builds a `Bias` matcher with custom initial and continuation logit boosts.
+pub fn Bias.with_weights(pieces: [str], phrases: [str], init_boost: f32, cont_boost: f32) -> Bias {
+    let out: Vec<Phrase> = []
+    for hw in phrases {
+        let t = hw.trim()
+        if t.len() < 2 { continue }
+        push_unique(mut out, tokenize(pieces, t))
+        let low = ascii_lower(t)
+        if low != t {
+            push_unique(mut out, tokenize(pieces, low))
+        }
+    }
+    Bias { phrases: out, init_boost, cont_boost }
+}
+
+/// Returns true when no valid hotword token sequences are active.
+pub fn Bias.is_empty(b: Bias) -> bool { b.phrases.is_empty() }
+
+/// Allocates fresh per-utterance prefix tracking state.
+pub fn Bias.state(b: Bias) -> State {
+    State { pos: Vec.filled<u64>(b.phrases.len(), 0) }
+}
+
+/// Picks the argmax token over `logits`, applying active hotword boosts without boosting `blank`.
+pub fn Bias.pick(b: Bias, state: State, logits: [f32], blank: Option<u64>) -> u64 {
+    if logits.is_empty() { return 0 }
+    let n = logits.len()
+    if b.phrases.is_empty() {
+        return ears.fast.best_of(logits)
+    }
+    // Collect sparse active boosts over the small set of hotword candidate tokens.
+    let boosts: Vec<(u64, f32)> = []
+    for i in 0..b.phrases.len() {
+        let p = b.phrases[i]
+        let at = state.pos[i]
+        if at > 0 && at < p.tokens.len() {
+            let tid = p.tokens[at]
+            if tid < n && !(blank is .Some(bk) && tid == bk) {
+                boosts.push((tid, b.cont_boost))
+            }
+        }
+        // Always allow a fresh start of the phrase (including single-token hotwords).
+        let first = p.tokens[0]
+        if first < n && !(blank is .Some(bk) && first == bk) {
+            boosts.push((first, b.init_boost))
+        }
+    }
+    let best_id: u64 = 0
+    let best_val: f32 = logits[0]
+    for i in 0..n {
+        let score = logits[i]
+        let extra: f32 = 0.0
+        for bs in boosts {
+            if bs.0 == i && bs.1 > extra { extra = bs.1 }
+        }
+        score += extra
+        if i == 0 || score > best_val {
+            best_val = score
+            best_id = i
+        }
+    }
+    best_id
+}
+
+/// Advances prefix tracking state after a non-blank token `tok` is emitted.
+pub fn Bias.advance(b: Bias, mut state: State, tok: u64) {
+    for i in 0..b.phrases.len() {
+        let toks = b.phrases[i].tokens
+        let p = state.pos[i]
+        if p < toks.len() && toks[p] == tok {
+            state.pos[i] = if p + 1 >= toks.len() { 0 } else { p + 1 }
+        } else if toks[0] == tok {
+            state.pos[i] = if toks.len() > 1 { 1 } else { 0 }
+        } else {
+            state.pos[i] = 0
+        }
+    }
+}
