@@ -31,8 +31,13 @@ pub fn Model.set_lm(mut m: Model, lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f
 
 /// What is said in `x` (16 kHz), all at once. `code`: its language ("fr"), or "" when a larger model may find it.
 pub fn Model.words(mut m: Model, x: [f32], code: str) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    m.words_biased(x, code, [])?
+}
+
+/// The same, with opt-in hotword / phrase logit biasing (Parakeet and Cohere models).
+pub fn Model.words_biased(mut m: Model, x: [f32], code: str, hotwords: [str]) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
     let l = m.told(code)?
-    m.once(x, l)
+    if m.large.len() > 0 { m.large[0].words_biased(x, hotwords) } else { ears.whole.words(m.tiny[0], x, l, 4) }
 }
 
 /// The model is told the language `code`; gives TinyASR's number for it.
