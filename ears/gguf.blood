@@ -13,6 +13,7 @@ pub struct Gguf {
     data: u64,
     /// The file, when the graphics card may read it by itself; "" when it may not.
     pub path: str,
+    pub isa: ears.cpu.Isa,
 }
 
 pub struct Tensor {
@@ -170,7 +171,7 @@ pub fn Gguf.parse(b: [u8]) -> Gguf fails { ears.tensors.Wrong } {
         let kind = r.word(b)?
         t.insert(k, Tensor { n, cols, kind, at: long(b, mut r)? })
     }
-    Gguf { t, num, text: texts, lists, pieces, data: (r.at + 31) / 32 * 32, path: "" }
+    Gguf { t, num, text: texts, lists, pieces, data: (r.at + 31) / 32 * 32, path: "", isa: ears.linear.detect_isa() }
 }
 
 pub fn Gguf.has(g: Gguf, k: str) -> bool { g.t.contains(k) }
@@ -346,7 +347,7 @@ pub fn Gguf.linears(g: Gguf, b: [u8], names: [str], n: u64, k: u64) -> ears.line
             let (from, of) = g.find(b, "$name.weight", n * k)?
             if of == Q8 { at.push(from) }
         }
-        if at.len() == names.len() { return ears.linear.Linear { w: .Int(ears.linear.Quant.from_runs(n, k, b, at)), b: add } }
+        if at.len() == names.len() { return ears.linear.Linear { w: .Int(ears.linear.Quant.from_runs(n, k, b, at).with_isa(g.isa)), b: add } }
     }
     let rows = Vec.with_capacity<u8>(names.len() * n * k / if small { 2 } else { 1 })
     let scale = Vec.with_capacity<f32>(names.len() * n * k / 32)
@@ -357,7 +358,7 @@ pub fn Gguf.linears(g: Gguf, b: [u8], names: [str], n: u64, k: u64) -> ears.line
         if kind == Q4 { fours(b, at, n * k, mut rows, mut scale) } else if kind == Q4K { fours_k(b, at, n * k, mut rows, mut scale, mut less) } else if of == Q8 { eights(b, at, n * k, mut rows, mut scale) } else { rounded(g.vec(b, "$name.weight", n * k)?, mut rows, mut scale) }
     }
     let all = n * names.len()
-    let q = ears.linear.Quant.from_rows(all, k, 32, small, rows, scale)
+    let q = ears.linear.Quant.from_rows(all, k, 32, small, rows, scale).with_isa(g.isa)
     let w: ears.linear.Weight = if kind == Q4K { .Tilted(q, ears.linear.Packed.from_rows(less, all, k / 32)) } else { .Int(q) }
     ears.linear.Linear { w, b: add }
 }
@@ -375,7 +376,7 @@ pub fn Gguf.bytes(g: Gguf, b: [u8], name: str, n: u64, k: u64) -> ears.linear.Li
     let rows = Vec.with_capacity<u8>(n * k)
     let scale = Vec.with_capacity<f32>(n * k / 32)
     rounded(g.vec(b, "$name.weight", n * k)?, mut rows, mut scale)
-    ears.linear.Linear { w: .Int(ears.linear.Quant.from_rows(n, k, 32, false, rows, scale)), b: Vec.new<f32>() }
+    ears.linear.Linear { w: .Int(ears.linear.Quant.from_rows(n, k, 32, false, rows, scale).with_isa(g.isa)), b: Vec.new<f32>() }
 }
 
 /// 16 weights of 4 bits, one in the low (`high`: the high) half of each of the 16 bytes at `from`, as pairs.

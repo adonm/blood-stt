@@ -88,7 +88,7 @@ fn few_bits(b: [u8], mut r: ears.tensors.Reader, rows: u64, cols: u64) -> Option
     let scale = Vec.with_capacity<f32>(n / group)
     for g in 0..n / group { scale.push(ears.tensors.half(std.bytes.load_u16_le(b, s + 2 * g).to_u32())) }
     r.at = t.at
-    .Some(ears.linear.Quant.from_rows(rows, cols, group, true, b[at..at + n / 2], scale))
+    .Some(ears.linear.Quant.from_rows(rows, cols, group, true, b[at..at + n / 2], scale).with_isa(ears.linear.detect_isa()))
 }
 
 fn norm_of(b: [u8], mut r: ears.tensors.Reader, d: u64) -> Norm fails { ears.tensors.Wrong } {

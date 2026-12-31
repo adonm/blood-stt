@@ -7,19 +7,14 @@
 # Blood picks the processor when it builds: the program does not choose its code as it starts.
 set -e
 cd "$(dirname "$0")"
-vnni=false
-sdot=false
 if [ "$1" = any ]; then
     export BLOOD_CPU=x86-64-v3
 elif [ "$1" = avx512 ]; then
     export BLOOD_CPU=icelake-client
-    vnni=true
 else
     export BLOOD_CPU=${BLOOD_CPU:-native}
-    if [ "$BLOOD_CPU" = native ] && grep -qw avx512_vnni /proc/cpuinfo 2>/dev/null; then vnni=true; fi
-    if [ "$(uname -sm)" = "Darwin arm64" ]; then sdot=true; export BLOOD_CPU=apple-m1; fi
+    if [ "$(uname -sm)" = "Darwin arm64" ]; then export BLOOD_CPU=apple-m1; fi
 fi
-sed -i.old "s/VNNI: bool = .*/VNNI: bool = $vnni/; s/SDOT: bool = .*/SDOT: bool = $sdot/" ears/cpu.blood && rm ears/cpu.blood.old
 mkdir -p out
 blood build ears.main.main -o out/blood-stt
 blood build bench.measure.main -o out/measure

@@ -169,8 +169,16 @@ pub struct Quant {
     pub k: u64
     group: u64
     small: bool
+    pub isa: ears.cpu.Isa
     w: Vec<u8>
     s: Vec<f32>
+}
+
+/// Returns a copy of `q` configured to run with the given CPU ISA kernel.
+pub fn Quant.with_isa(move q: Quant, isa: ears.cpu.Isa) -> Quant {
+    let out = move q
+    out.isa = isa
+    out
 }
 
 /// Which weight of a group is byte `c` of its word `w`. Activations are packed eight floats at a
@@ -210,7 +218,7 @@ pub fn Quant.new(n: u64, k: u64, group: u64, small: bool, code: (u64, u64) -> i3
             }
         }
     }
-    Quant { n, k, group, small, w, s }
+    Quant { n, k, group, small, isa: ears.cpu.Isa.Avx2, w, s }
 }
 
 /// The same from the bytes of a file, row after row, when every group is whole runs of 32: there the
@@ -232,7 +240,7 @@ pub fn Quant.from_rows(n: u64, k: u64, group: u64, small: bool, rows: [u8], scal
             if small { turn16(row, at * 16, mut w, to) } else { turn32(row, at * 32, mut w, to) }
         }
     }
-    Quant { n, k, group, small, w, s }
+    Quant { n, k, group, small, isa: ears.cpu.Isa.Avx2, w, s }
 }
 
 /// The same for bytes straight from a file, which has each scale (a half precision float) before its 32
@@ -251,7 +259,7 @@ pub fn Quant.from_runs(n: u64, k: u64, b: [u8], at: [u64]) -> Quant {
             turn32(b, row + g * 34 + 2, mut w, first + g * 32 * NR)
         }
     }
-    Quant { n: all, k, group: 32, small: false, w, s }
+    Quant { n: all, k, group: 32, small: false, isa: ears.cpu.Isa.Avx2, w, s }
 }
 
 /// The weights of output `j`, for bytes.
@@ -364,7 +372,7 @@ fn pack_group(x: [f32], mut q: [i32]) -> (f32, i32) {
 }
 
 @inline(never)
-fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
+fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64, isa: ears.cpu.Isa) {
     let ng = k / g
     for r in 0..m {
         for c in 0..ng {
@@ -374,7 +382,7 @@ fn Act.fill(mut act: Act, a: [f32], m: u64, k: u64, g: u64) {
             act.sum[r * ng + c] = sum
         }
     }
-    if !ears.cpu.VNNI && !ears.cpu.SDOT { split(act.q[0..m * k / 4], mut act.pairs) }
+    if isa is .Avx2 { split(act.q[0..m * k / 4], mut act.pairs) }
 }
 
 /// The bytes of each word as four int16: 0 and 2, then 1 and 3.
@@ -818,11 +826,11 @@ fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
     let g = b.group
     let ng = k / g
     let step: u64 = if b.small { 8 } else { 4 }
-    let offs: i32 = if b.small { 8 } else if ears.cpu.SDOT { 0 } else { 128 }
+    let offs: i32 = if b.small { 8 } else if b.isa is .Sdot { 0 } else { 128 }
     let gb = g / step * 64
     let panel = b.w[jp * (k / step) * 64..(jp + 1) * (k / step) * 64]
     let scales = b.s[jp * ng * NR..(jp + 1) * ng * NR]
-    if ears.cpu.VNNI {
+    if b.isa is .Vnni {
         // the usual groups have their own copy, which the compiler unrolls
         if b.small && g == 32 {
             tile_vnni(panel, scales, act, r, k, 32, mut t, true)
@@ -837,8 +845,8 @@ fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
     }
     t.fill(0.0)
     // the words of `act.q`, or their two halves
-    let gw = if ears.cpu.SDOT { g / 4 } else { g / 2 }
-    let all = if ears.cpu.SDOT { act.q[0..] } else { act.pairs[0..] }
+    let gw = if b.isa is .Sdot { g / 4 } else { g / 2 }
+    let all = if b.isa is .Sdot { act.q[0..] } else { act.pairs[0..] }
     let row = ng * gw
     for c in 0..ng {
         let w = panel[c * gb..(c + 1) * gb]
@@ -849,7 +857,7 @@ fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
         let q3 = all[r[3] * row + at..r[3] * row + at + gw]
         for h in 0..2 {
             let sw = at8(scales, c * NR + h * 8)
-            let d = if ears.cpu.SDOT {
+            let d = if b.isa is .Sdot {
                 if b.small && g == 64 { dots_sdot(panel[c * 512..c * 512 + 512], h, q0, q1, q2, q3, true) } else if b.small && g == 32 { dots_sdot(panel[c * 256..c * 256 + 256], h, q0, q1, q2, q3, true) } else if b.small { dots_sdot(w, h, q0, q1, q2, q3, true) } else { dots_sdot(w, h, q0, q1, q2, q3, false) }
             } else {
                 // the usual groups of 32 have their own copy here too
@@ -864,7 +872,8 @@ fn Quant.tile(b: Quant, act: Act, r: [u64; 4], jp: u64, mut t: [f32]) {
 }
 
 /// Can a single row be done by itself?
-const ALONE: bool = ears.cpu.VNNI || ears.cpu.SDOT
+@inline
+fn alone(isa: ears.cpu.Isa) -> bool { !(isa is .Avx2) }
 
 /// Row `r` of `act` x the four panels from `jp` on, into `t`.
 @inline(never)
@@ -873,7 +882,7 @@ fn Quant.across(b: Quant, act: Act, r: u64, jp: u64, mut t: [f32]) {
     let ps = b.k / b.group * NR
     let panels = b.w[jp * pb..(jp + 4) * pb]
     let scales = b.s[jp * ps..(jp + 4) * ps]
-    if ears.cpu.SDOT {
+    if b.isa is .Sdot {
         let gw = b.group / 4
         let gb = gw / (if b.small { 2 } else { 1 }) * 64
         let ng = b.k / b.group
@@ -901,8 +910,8 @@ fn Quant.across(b: Quant, act: Act, r: u64, jp: u64, mut t: [f32]) {
 /// The rows `a` as `tile` and `across` take them.
 fn Quant.acts(b: Quant, a: [f32], m: u64) -> Act {
     let ng = b.k / b.group
-    let act = Act { q: Vec.filled<i32>(m * b.k / 4, 0), pairs: Vec.filled<i32>(if ears.cpu.VNNI || ears.cpu.SDOT { 0 } else { m * b.k / 2 }, 0), s: Vec.filled<f32>(m * ng, 0.0), sum: Vec.filled<i32>(m * ng, 0) }
-    act.fill(a, m, b.k, b.group)
+    let act = Act { q: Vec.filled<i32>(m * b.k / 4, 0), pairs: Vec.filled<i32>(if b.isa is .Avx2 { m * b.k / 2 } else { 0 }, 0), s: Vec.filled<f32>(m * ng, 0.0), sum: Vec.filled<i32>(m * ng, 0) }
+    act.fill(a, m, b.k, b.group, b.isa)
     act
 }
 
@@ -915,7 +924,7 @@ fn Quant.some(b: Quant, act: Act, first: u64, bias: [f32], mut out: [f32]) {
     let j0: u64 = 0
     while j0 < out.len() {
         let jp = first + j0 / NR
-        let four = ALONE && jp + 4 <= np
+        let four = alone(b.isa) && jp + 4 <= np
         if four { b.across(act, 0, jp, mut t) } else { b.tile(act, [0, 0, 0, 0], jp, mut t) }
         for q in 0..if four { 4u64 } else { 1 } {
             if j0 >= out.len() { break }
@@ -934,21 +943,21 @@ pub fn Quant.run(b: Quant, a: [f32], m: u64, bias: [f32], mut out: [f32]) {
     let np = (n + NR - 1) / NR
     let ng = k / b.group
     let most = if m < BLOCK { m } else { BLOCK }
-    let act = Act { q: Vec.filled<i32>(most * k / 4, 0), pairs: Vec.filled<i32>(if ears.cpu.VNNI || ears.cpu.SDOT { 0 } else { most * k / 2 }, 0), s: Vec.filled<f32>(most * ng, 0.0), sum: Vec.filled<i32>(most * ng, 0) }
+    let act = Act { q: Vec.filled<i32>(most * k / 4, 0), pairs: Vec.filled<i32>(if b.isa is .Avx2 { most * k / 2 } else { 0 }, 0), s: Vec.filled<f32>(most * ng, 0.0), sum: Vec.filled<i32>(most * ng, 0) }
     let t: [f32; 64] = [0.0f32; 64]
     let init: [f32; 16] = [0.0f32; 16]
     let i0: u64 = 0
     while i0 < m {
         let rows = if i0 + BLOCK < m { BLOCK } else { m - i0 }
-        act.fill(a[i0 * k..(i0 + rows) * k], rows, k, b.group)
+        act.fill(a[i0 * k..(i0 + rows) * k], rows, k, b.group, b.isa)
         // one or two rows left over: each by itself, over four panels at a time
-        let alone: u64 = if ALONE && np >= 4 && rows % 4 <= 2 { rows % 4 } else { 0 }
+        let single_rows: u64 = if alone(b.isa) && np >= 4 && rows % 4 <= 2 { rows % 4 } else { 0 }
         for jp in 0..np {
             let j0 = jp * NR
             let cols = if n - j0 < NR { n - j0 } else { NR }
             start(bias, j0, cols, mut init)
             let i: u64 = 0
-            while i < rows - alone {
+            while i < rows - single_rows {
                 let left = rows - i
                 // the last rows are done again rather than handled apart
                 let r: [u64; 4] = [i, if left > 1 { i + 1 } else { i }, if left > 2 { i + 2 } else { i }, if left > 3 { i + 3 } else { i }]
@@ -959,7 +968,7 @@ pub fn Quant.run(b: Quant, a: [f32], m: u64, bias: [f32], mut out: [f32]) {
                 i += 4
             }
         }
-        for i in rows - alone..rows {
+        for i in rows - single_rows..rows {
             let jp: u64 = 0
             while jp < np {
                 let from = if jp + 4 <= np { jp } else { np - 4 }
@@ -1281,4 +1290,45 @@ fn Quant.shared(q: Quant, x: [f32], bias: [f32]) -> Vec<f32> needs { std.tasks.T
     let act = q.acts(x, 1)
     std.tasks.par_for_chunks_mut(mut out, b * NR, { c: u64, mut o: [f32] => { q.some(act, c * b, bias, mut o) } })
     out
+}
+
+/// Detects the fastest quantized dot-product ISA supported by both the running CPU and the
+/// code generation target of this binary, using only zero-capability `std.cpu` and
+/// `std.perf.now_ns()` (safe inside capability-fenced external packages).
+///
+/// - When `std.cpu.has_avx512_vnni()` is true (x86-64 with AVX-512 VNNI), runs a ~40 us
+///   allocation-free tile micro-probe comparing `.Vnni` vs `.Avx2` so native/avx512 builds
+///   pick hardware `vpdpbusd` while portable `x86-64-v3` builds stay on `.Avx2`.
+/// - Otherwise, runs the same ~40 us micro-probe comparing `.Sdot` vs `.Avx2` so AArch64
+///   builds with hardware `sdot` pick `.Sdot` while x86-64 AVX2 hosts pick `.Avx2`.
+pub fn detect_isa() -> ears.cpu.Isa {
+    let k: u64 = 512
+    let n: u64 = 16
+    let m: u64 = 4
+    let rows = Vec.filled<u8>(n * k / 2, 0x55u8)
+    let scales = Vec.filled<f32>(n * (k / 32), 0.01f32)
+    let cand: ears.cpu.Isa = if std.cpu.has_avx512_vnni() { .Vnni } else { .Sdot }
+    let q_cand = Quant.from_rows(n, k, 32, true, rows, scales).with_isa(cand)
+    let q_avx2 = Quant.from_rows(n, k, 32, true, rows, scales).with_isa(.Avx2)
+    let x = Vec.filled<f32>(m * k, 0.25f32)
+    let act_cand = q_cand.acts(x, m)
+    let act_avx2 = q_avx2.acts(x, m)
+    let r: [u64; 4] = [0u64, 1, 2, 3]
+    let t_buf: [f32; 64] = [0.0f32; 64]
+    // Warm up both microkernels
+    q_cand.tile(act_cand, r, 0, mut t_buf)
+    q_avx2.tile(act_avx2, r, 0, mut t_buf)
+    let t0 = std.perf.now_ns()
+    for _ in 0u64..32u64 {
+        q_cand.tile(act_cand, r, 0, mut t_buf)
+        let _ = t_buf[0].black_box()
+    }
+    let cand_ns = std.perf.now_ns() - t0
+    let t1 = std.perf.now_ns()
+    for _ in 0u64..32u64 {
+        q_avx2.tile(act_avx2, r, 0, mut t_buf)
+        let _ = t_buf[0].black_box()
+    }
+    let avx2_ns = std.perf.now_ns() - t1
+    if cand_ns * 4 < avx2_ns * 3 { cand } else { .Avx2 }
 }
