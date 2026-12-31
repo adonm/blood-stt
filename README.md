@@ -186,7 +186,7 @@ The file is `ggml-base.en.bin`, and the day 30 December 2026. Each recording had
 </h2>
 
 <p align="center">
-  <img src="assets/readme/between.webp" width="100%" alt="Words wrong in 100, French, Spanish and English. TinyASR: 8.3, 4.3, 9.0; Cohere Transcribe 2 Nano: 4.4, 2.8, 4.5; Parakeet v3: 4.8, 3.3, 5.1; Parakeet Ultra: 5.3, 2.7, 4.4; Parakeet v2: not its language, not its language, 5.2; Canary 1B v2: 4.5, 3.5, 5.1; Whisper large-v3-turbo: 6.6, 2.9, 5.3; Whisper medium: 8.7, 3.7, 4.6; Whisper small: 14.7, 5.8, 6.9; Whisper base: 27.2, 10.9, 10.2.">
+  <img src="assets/readme/between.webp" width="100%" alt="Words wrong in 100, French, Spanish and English. TinyASR: 8.3, 4.3, 9.0; Cohere Transcribe 2 Nano: 4.4, 2.8, 4.5; Parakeet v3: 4.8, 3.3, 5.1; Parakeet Ultra: 5.3, 2.7, 4.4; Parakeet v2: not its language, not its language, 4.5; Canary 1B v2: 4.5, 3.5, 5.1; Whisper large-v3-turbo: 6.6, 2.9, 5.3; Whisper medium: 8.7, 3.7, 4.6; Whisper small: 14.7, 5.8, 6.9; Whisper base: 27.2, 10.9, 10.2.">
 </p>
 
 | Model | File | Starts in | 11.8 s of voice | 58.8 s of voice | Memory | French, % | Spanish, % | English, % |
@@ -196,7 +196,7 @@ The file is `ggml-base.en.bin`, and the day 30 December 2026. Each recording had
 | Parakeet v3 | 485&nbsp;MB | 478&nbsp;ms | 674&nbsp;ms | 3,410&nbsp;ms | 993&nbsp;MB | 4.8 | 3.3 | 5.1 |
 | Parakeet v3 (8 bits) | 740&nbsp;MB | 668&nbsp;ms | 681&nbsp;ms | 2,715&nbsp;ms | 1,404&nbsp;MB | 4.6 | 2.9 | 5.0 |
 | Parakeet Ultra | 486&nbsp;MB | 480&nbsp;ms | 617&nbsp;ms | 2,111&nbsp;ms | 993&nbsp;MB | 5.3 | 2.7 | 4.4 |
-| Parakeet v2 | 475&nbsp;MB | 465&nbsp;ms | 572&nbsp;ms | 2,400&nbsp;ms | 960&nbsp;MB | – | – | 5.2 |
+| Parakeet v2 | 475&nbsp;MB | 465&nbsp;ms | 572&nbsp;ms | 2,400&nbsp;ms | 960&nbsp;MB | – | – | 4.5 |
 | Canary 1B v2 | 735&nbsp;MB | 845&nbsp;ms | 1,235&nbsp;ms | 3,870&nbsp;ms | 1,499&nbsp;MB | 4.5 | 3.5 | 5.1 |
 | Whisper large-v3-turbo | 536&nbsp;MB | 985&nbsp;ms | 2,458&nbsp;ms | 9,604&nbsp;ms | 1,430&nbsp;MB | 6.6 | 2.9 | 5.3 |
 | Whisper medium | 504&nbsp;MB | 798&nbsp;ms | 3,420&nbsp;ms | 9,537&nbsp;ms | 1,355&nbsp;MB | 8.7 | 3.7 | 4.6 |
@@ -205,7 +205,7 @@ The file is `ggml-base.en.bin`, and the day 30 December 2026. Each recording had
 
 **Which one?** TinyASR to begin with: its files are nine times smaller than Cohere Transcribe, it shows words while you speak and needs little memory. Cohere Transcribe when each word counts and the language is one of its 14, which leave Russian out. Parakeet v3 or Ultra for the same care in 25 European languages, Russian among them. Whisper for a language that the others do not know. Canary when the language is always known.
 
-Voices, machine and threads are the same as above. "Starts in" is the time to open the model, its file already in the memory of the system. For English, TinyASR has 6.7 % of words wrong with its `en-ru-uk` file, 9.0 % with `en-es-it-pt`, the one of this table. Parakeet v2 was counted with version 0.1.1, which left the piece "er" out of its words: it makes fewer mistakes since, and will be counted again.
+Voices, machine and threads are the same as above. "Starts in" is the time to open the model, its file already in the memory of the system. For English, TinyASR has 6.7 % of words wrong with its `en-ru-uk` file, 9.0 % with `en-es-it-pt`, the one of this table. The mistakes of Parakeet v2 were counted again with version 0.1.2: 0.1.1 left the piece "er" out of its words, and had 5.2 % of them wrong.
 
 <a id="while-you-speak"></a>
 
