@@ -37,3 +37,8 @@ test "consensus picks majority and uses MBR tie-break" {
     let mbr = ears.voice.consensus(["alpha beta gamma", "alpha beta delta", "alpha zeta delta"])
     assert mbr == "alpha beta delta"
 }
+
+test "agree looks past marks and capitals" {
+    assert ears.voice.agree(["take two tablets", "Take two tablets."])
+    assert !ears.voice.agree(["take two tablets", "take to tablets"])
+}

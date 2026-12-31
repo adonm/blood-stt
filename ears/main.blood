@@ -336,6 +336,7 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
         let raw = ears.voice.sound(f)?
         let x = if use_rms { ears.voice.normalize_rms(raw, rms_db) } else { raw }
         if who.len() > 0 {
+            if offsets.len() > 0 { fail ears.tensors.Wrong { why: "offsets= does not go with who=" } }
             let room = ears.who.Room.new()
             who[0].hear(mut room, x, true)
             for l in m.lines(x, code, room.chances)? { std.sys.Stdio.write_out("Speaker ${l.who}: ${l.words}\n") catch { _ => return } }
@@ -345,12 +346,7 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
             let shifted = if offsets.len() == 1 && offsets[0] > 0 { ears.voice.pad_front(x, offsets[0]) } else { x }
             m.words(shifted, code)?
         } else {
-            let cands = Vec.with_capacity<str>(offsets.len())
-            for off in offsets {
-                let shifted = if off > 0 { ears.voice.pad_front(x, off) } else { x.clone() }
-                cands.push(m.words(shifted, code)?)
-            }
-            ears.voice.consensus(cands)
+            m.voted(x, code, offsets)?
         }
         std.sys.Stdio.write_out("$words\n") catch { _ => return }
     }

@@ -224,6 +224,12 @@ fn norm_words(s: str) -> Vec<str> {
     out
 }
 
+/// Are they all the same words, whatever their marks and capitals?
+pub fn agree(cands: [str]) -> bool {
+    for c in cands { if std.text.join(norm_words(c), " ") != std.text.join(norm_words(cands[0]), " ") { return false } }
+    true
+}
+
 /// Picks the consensus transcript from multiple offset passes using normalized majority vote
 /// with Minimum Bayes Risk (lowest total word edit distance) as tie-breaker.
 pub fn consensus(cands: [str]) -> str {

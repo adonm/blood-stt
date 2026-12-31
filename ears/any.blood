@@ -21,14 +21,34 @@ pub fn Model.knows(m: Model, code: str) -> bool { m.large.len() > 0 || ears.voic
 
 /// What is said in `x` (16 kHz), all at once. `code`: its language ("fr"), or "" when a larger model may find it.
 pub fn Model.words(mut m: Model, x: [f32], code: str) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let l = m.told(code)?
+    m.once(x, l)
+}
+
+/// The model is told the language `code`; gives TinyASR's number for it.
+fn Model.told(mut m: Model, code: str) -> u64 fails { ears.tensors.Wrong } {
     if m.large.len() > 0 {
         if code == "" && m.large[0].must_be_told() { fail ears.tensors.Wrong { why: "this model must be told the language" } }
         m.large[0].language = code.clone()
-        return m.large[0].words(x)
+        return 0
     }
     if code == "" { fail ears.tensors.Wrong { why: "this model must be told the language" } }
     let .Some(l) = ears.voice.language_of(m.tiny[0], code) else { fail ears.tensors.Wrong { why: "no \"$code\" in this file" } }
-    ears.whole.words(m.tiny[0], x, l, 4)
+    l
+}
+
+fn Model.once(m: Model, x: [f32], l: u64) -> str needs { ears.card.Cards, std.tasks.Tasks } { if m.large.len() > 0 { m.large[0].words(x) } else { ears.whole.words(m.tiny[0], x, l, 4) } }
+
+/// The same, heard once for each of `offsets`: so many samples of silence put before `x`, so that the frames fall
+/// elsewhere. The words most of the hearings agree on, or those nearest to the others.
+///
+/// A little more than half are heard at first, at the same time: when they all agree, the others cannot change it.
+pub fn Model.voted(mut m: Model, x: [f32], code: str, offsets: [u64]) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let l = m.told(code)?
+    let half = offsets.len() / 2 + 1
+    let said = std.tasks.par_map_dynamic(offsets[..half], 1) { n => m.once(ears.voice.pad_front(x, n), l) }
+    if !ears.voice.agree(said) { said.append_move(std.tasks.par_map_dynamic(offsets[half..], 1) { n => m.once(ears.voice.pad_front(x, n), l) }) }
+    ears.voice.consensus(said)
 }
 
 /// What one person says before another goes on. `from`, `to`: seconds. `who`: 1 for the first who spoke.

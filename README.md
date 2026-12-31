@@ -205,7 +205,7 @@ The file is `ggml-base.en.bin`, and the day 30 December 2026. Each recording had
 
 **Which one?** TinyASR to begin with: its files are nine times smaller than Cohere Transcribe, it shows words while you speak and needs little memory. Cohere Transcribe when each word counts and the language is one of its 14, which leave Russian out. Parakeet v3 or Ultra for the same care in 25 European languages, Russian among them. Whisper for a language that the others do not know. Canary when the language is always known.
 
-Voices, machine and threads are the same as above. "Starts in" is the time to open the model, its file already in the memory of the system. For English, TinyASR has 6.7 % of words wrong with its `en-ru-uk` file, 9.0 % with `en-es-it-pt`, the one of this table.
+Voices, machine and threads are the same as above. "Starts in" is the time to open the model, its file already in the memory of the system. For English, TinyASR has 6.7 % of words wrong with its `en-ru-uk` file, 9.0 % with `en-es-it-pt`, the one of this table. Parakeet v2 was counted with version 0.1.1, which left the piece "er" out of its words: it makes fewer mistakes since, and will be counted again.
 
 <a id="while-you-speak"></a>
 
@@ -326,6 +326,8 @@ The other engines work the same way, with another file. `language=` is only need
 curl -fLO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf
 out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz voice.wav
 ```
+
+`offsets=0,427,853` hears a file three times, each time with a little more silence before it, and keeps the words most of the hearings agree on. It takes about half as long again, and helps when the voice is hard to make out: see [the numbers](https://github.com/forktheseguys/blood-stt/pull/3). `rms=-20` brings a recording to a given loudness first. Both are by [Navin Ramachandran](https://github.com/navin1976), and so are the Parakeet models with a CTC head, in English: [0.6B](https://huggingface.co/handy-computer/parakeet-ctc-0.6b-gguf), [1.1B](https://huggingface.co/handy-computer/parakeet-ctc-1.1b-gguf).
 
 | Engine | Files it reads | Where they are |
 | --- | --- | --- |
