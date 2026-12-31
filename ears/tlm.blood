@@ -616,10 +616,138 @@ pub fn log_softmax(mut x: [f32]) {
     for i in 0..x.len() { x[i] -= lse }
 }
 
-/// Parses a `TLM1` binary buffer into `Tlm`.
+fn dec_stream(codec: str, b: [u8]) -> Vec<u8> fails { ears.tensors.Wrong } {
+    if codec == "raw" { return b.to_vec() }
+    if codec == "zstd" { return ears.zstd.decompress(b)? }
+    if codec == "planes-zstd" {
+        let p = ears.zstd.decompress(b)?
+        if (p.len() % 2) != 0 { fail ears.tensors.Wrong { why: "tlm2: odd planes-zstd length" } }
+        let half = p.len() / 2
+        let out = Vec.with_capacity<u8>(p.len())
+        for i in 0..half {
+            out.push(p[i])
+            out.push(p[half + i])
+        }
+        return out
+    }
+    fail ears.tensors.Wrong { why: "tlm2: unknown stream codec $codec" }
+}
+
+/// Converts a `TLM2` binary buffer into the exact `TLM1` binary buffer it was packed from.
+pub fn tlm2_to_tlm1(b: [u8]) -> Vec<u8> fails { ears.tensors.Wrong } {
+    if b.len() < 8 || b[0] != 84 || b[1] != 76 || b[2] != 77 || b[3] != 50 {
+        fail ears.tensors.Wrong { why: "tlm2: not a TLM2 file" }
+    }
+    let hlen = ears.tensors.u32_at(b, 4).to_u64()
+    if 8 + hlen > b.len() { fail ears.tensors.Wrong { why: "tlm2: truncated header" } }
+    let hjson = ears.zstd.decompress(b[8..8 + hlen])?
+    let jr = JReader { b: hjson, at: 0 }
+    let root = j_obj(jr.parse_val()?, "tlm2 root")?
+    let plen = j_u64(root, "plen")?
+    let enc = b[8 + hlen..]
+    let pay = Vec.filled<u8>(plen, 0)
+
+    let codes_v = root.get("codes") catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing codes" } }
+    for cv in j_arr(codes_v, "tlm2.codes")? {
+        let cm = j_obj(cv, "tlm2.code")?
+        let off = j_u64(cm, "off")?
+        let len = j_u64(cm, "len")?
+        let eoff = j_u64(cm, "eoff")?
+        let elen = j_u64(cm, "elen")?
+        if off + len > plen || eoff + elen > enc.len() {
+            fail ears.tensors.Wrong { why: "tlm2: code stream out of range" }
+        }
+        let kv = cm.get("kind") catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing kind" } }
+        let kind = j_str(kv, "tlm2.kind")?
+        let per: u64 = if kind == "trit5" { 5 } else if kind == "nib4" { 2 } else {
+            fail ears.tensors.Wrong { why: "tlm2: unknown code kind $kind" }
+        }
+        let cdv = cm.get("codec") catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing codec" } }
+        let codec = j_str(cdv, "tlm2.codec")?
+        let cb = enc[eoff..eoff + elen]
+        let sym = if codec == "rans" {
+            let cnt_v = cm.get("counts") catch { _ => fail ears.tensors.Wrong { why: "tlm2: rans missing counts" } }
+            let cnt_arr = j_arr(cnt_v, "tlm2.counts")?
+            let counts = Vec.with_capacity<u64>(cnt_arr.len())
+            for x in cnt_arr {
+                if x is .Num(n) { counts.push(n.to_u64()) } else { fail ears.tensors.Wrong { why: "tlm2: bad count" } }
+            }
+            ears.rans.decode(cb, len * per, counts)?
+        } else if codec == "zstd" {
+            ears.zstd.decompress(cb)?
+        } else {
+            fail ears.tensors.Wrong { why: "tlm2: unknown code codec $codec" }
+        }
+        if sym.len() != len * per { fail ears.tensors.Wrong { why: "tlm2: decoded symbol count mismatch" } }
+        if per == 5 {
+            for i in 0..len {
+                let s0 = sym[i * 5].to_u32()
+                let s1 = sym[i * 5 + 1].to_u32()
+                let s2 = sym[i * 5 + 2].to_u32()
+                let s3 = sym[i * 5 + 3].to_u32()
+                let s4 = sym[i * 5 + 4].to_u32()
+                pay[off + i] = (s0 + 3 * s1 + 9 * s2 + 27 * s3 + 81 * s4).to_u8()
+            }
+        } else {
+            for i in 0..len {
+                pay[off + i] = sym[i * 2] | (sym[i * 2 + 1] << 4)
+            }
+        }
+    }
+
+    let stream_keys = ["f16", "raw"]
+    for sk in stream_keys {
+        let sv = root.get(sk) catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing $sk" } }
+        let sm = j_obj(sv, sk)?
+        let rv = sm.get("ranges") catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing ranges" } }
+        let ranges = j_arr(rv, "ranges")?
+        if ranges.len() == 0 { continue }
+        let cdv = sm.get("codec") catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing stream codec" } }
+        let codec = j_str(cdv, "codec")?
+        let eoff = j_u64(sm, "eoff")?
+        let elen = j_u64(sm, "elen")?
+        if eoff + elen > enc.len() { fail ears.tensors.Wrong { why: "tlm2: $sk stream out of range" } }
+        let data = dec_stream(codec, enc[eoff..eoff + elen])?
+        let p: u64 = 0
+        for r in ranges {
+            let ra = j_arr(r, "range")?
+            if ra.len() < 2 { fail ears.tensors.Wrong { why: "tlm2: bad range" } }
+            let o: u64 = 0
+            let n: u64 = 0
+            if ra[0] is .Num(ov) { o = ov.to_u64() } else { fail ears.tensors.Wrong { why: "tlm2: bad range[0]" } }
+            if ra[1] is .Num(nv) { n = nv.to_u64() } else { fail ears.tensors.Wrong { why: "tlm2: bad range[1]" } }
+            if o + n > plen || p + n > data.len() { fail ears.tensors.Wrong { why: "tlm2: range out of bounds" } }
+            for i in 0..n { pay[o + i] = data[p + i] }
+            p += n
+        }
+    }
+
+    let hv = root.get("tlm1_header") catch { _ => fail ears.tensors.Wrong { why: "tlm2: missing tlm1_header" } }
+    let hstr = j_str(hv, "tlm1_header")?
+    let out = Vec.with_capacity<u8>(8 + hstr.len() + plen)
+    out.push(84u8); out.push(76u8); out.push(77u8); out.push(49u8)
+    let hl = hstr.len().to_u32()
+    out.push((hl & 0xff).to_u8())
+    out.push(((hl >> 8) & 0xff).to_u8())
+    out.push(((hl >> 16) & 0xff).to_u8())
+    out.push(((hl >> 24) & 0xff).to_u8())
+    for i in 0..hstr.len() { out.push(hstr.byte(i)) }
+    for byte in pay { out.push(byte) }
+    out
+}
+
+/// Parses a `TLM1` or `TLM2` binary buffer into `Tlm`.
 pub fn Tlm.parse(b: [u8]) -> Tlm fails { ears.tensors.Wrong } {
+    if b.len() >= 8 && b[0] == 84 && b[1] == 76 && b[2] == 77 && b[3] == 50 {
+        let tlm1 = tlm2_to_tlm1(b)?
+        return Tlm.parse_tlm1(tlm1)?
+    }
+    Tlm.parse_tlm1(b)?
+}
+
+fn Tlm.parse_tlm1(b: [u8]) -> Tlm fails { ears.tensors.Wrong } {
     if b.len() < 8 || b[0] != 84 || b[1] != 76 || b[2] != 77 || b[3] != 49 {
-        fail ears.tensors.Wrong { why: "tlm: not a TLM1 file (expected TLM1 magic)" }
+        fail ears.tensors.Wrong { why: "tlm: not a TLM1 or TLM2 file" }
     }
     let hlen = ears.tensors.u32_at(b, 4).to_u64()
     if 8 + hlen > b.len() { fail ears.tensors.Wrong { why: "tlm: truncated JSON header" } }

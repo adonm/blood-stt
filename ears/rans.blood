@@ -1,0 +1,81 @@
+//! Pure-Blood rANS decoder matching `constriction` (`DefaultContiguousCategoricalEntropyModel::from_floating_point_probabilities_fast`
+//! + `DefaultAnsCoder`: 32-bit words, 64-bit state, 24-bit fixed-point precision).
+namespace ears.rans
+
+const PRECISION: u64 = 24
+const PROB_TOTAL: u32 = 16777216 // 1 << 24
+const PROB_MASK: u64 = 16777215  // (1 << 24) - 1
+const STATE_MIN: u64 = 4294967296 // 1 << 32
+
+/// Decodes `n` symbols in `0..counts.len()` from `buf` (little-endian `u32` stack words).
+pub fn decode(buf: [u8], n: u64, counts: [u64]) -> Vec<u8> fails { ears.tensors.Wrong } {
+    let k = counts.len()
+    if k < 2 || k > 256 { fail ears.tensors.Wrong { why: "rans: invalid symbol count" } }
+    if (buf.len() % 4) != 0 { fail ears.tensors.Wrong { why: "rans: payload not a multiple of 4 bytes" } }
+
+    // 1. Build 24-bit fixed-point CDF matching constriction::fast_quantized_cdf in f32
+    let tot: f64 = 0.0
+    for c in counts { tot += c.to_f64() + 1.0 }
+    if tot <= 0.0 { fail ears.tensors.Wrong { why: "rans: non-positive count total" } }
+
+    let probs = Vec.with_capacity<f32>(k)
+    let norm: f32 = 0.0
+    for c in counts {
+        let p = ((c.to_f64() + 1.0) / tot).to_f32()
+        probs.push(p)
+        norm += p
+    }
+    if norm <= 0.0 { fail ears.tensors.Wrong { why: "rans: invalid probability sum" } }
+
+    let free_weight = (PROB_TOTAL - k.to_u32()).to_f32()
+    let scale = free_weight / norm
+    let cdf = Vec.with_capacity<u32>(k + 1)
+    let cum_f: f32 = 0.0
+    for i in 0..k {
+        let left = (cum_f * scale).to_u32() + i.to_u32()
+        cdf.push(left)
+        cum_f += probs[i]
+    }
+    cdf.push(PROB_TOTAL)
+
+    // 2. Initialize 64-bit rANS state from the end of the u32 stack
+    let n_words = buf.len() / 4
+    let sp = n_words
+    let state: u64 = 0
+    if sp > 0 {
+        sp -= 1
+        let first = ears.tensors.u32_at(buf, sp * 4)
+        if first == 0 { fail ears.tensors.Wrong { why: "rans: leading zero word in stack" } }
+        state = first.to_u64()
+        while state < STATE_MIN && sp > 0 {
+            sp -= 1
+            let w = ears.tensors.u32_at(buf, sp * 4).to_u64()
+            state = (state << 32) | w
+        }
+    }
+
+    // 3. Decode `n` symbols in forward order
+    let out = Vec.with_capacity<u8>(n)
+    for _ in 0..n {
+        let q = (state & PROB_MASK).to_u32()
+        // Linear/binary search for sym where cdf[sym] <= q < cdf[sym + 1]
+        let lo: u64 = 0
+        let hi = k
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if cdf[mid] <= q { lo = mid } else { hi = mid }
+        }
+        let sym = lo
+        let left = cdf[sym]
+        let prob = cdf[sym + 1] - left
+        let rem = (q - left).to_u64()
+        state = (state >> PRECISION) * prob.to_u64() + rem
+        if state < STATE_MIN && sp > 0 {
+            sp -= 1
+            let w = ears.tensors.u32_at(buf, sp * 4).to_u64()
+            state = (state << 32) | w
+        }
+        out.push(sym.to_u8())
+    }
+    out
+}

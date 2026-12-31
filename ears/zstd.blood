@@ -1,0 +1,690 @@
+//! Pure-Blood RFC 8878 Zstandard decompressor (zero external libraries, zero FFI).
+namespace ears.zstd
+
+const ZSTD_MAGIC: u32 = 0xFD2FB528
+
+// ---------------------------------------------------------------------------
+// Backward bitreader (RFC 8878 §4.1.1 / §4.2.2)
+// ---------------------------------------------------------------------------
+
+struct RevBits {
+    b: [u8],
+    bit_pos: u64, // number of remaining readable bits in b[0..b.len()]
+}
+
+fn RevBits.new(b: [u8]) -> RevBits fails { ears.tensors.Wrong } {
+    if b.len() == 0 { fail ears.tensors.Wrong { why: "zstd: empty bitstream" } }
+    let last = b[b.len() - 1]
+    if last == 0 { fail ears.tensors.Wrong { why: "zstd: missing sentinel bit" } }
+    // Find highest set bit in `last`
+    let hi: u64 = 7
+    while hi > 0 && ((last >> hi.to_u8()) & 1) == 0 { hi -= 1 }
+    let total = (b.len() - 1) * 8 + hi
+    RevBits { b, bit_pos: total }
+}
+
+fn RevBits.read(mut r: RevBits, n: u64) -> u64 fails { ears.tensors.Wrong } {
+    if n == 0 { return 0 }
+    if n > r.bit_pos { fail ears.tensors.Wrong { why: "zstd: bitstream underflow" } }
+    let start = r.bit_pos - n
+    r.bit_pos = start
+    // Read `n` bits from bit offset `start` (LSB-first within bytes, MSB-first value)
+    let val: u64 = 0
+    let rem = n
+    let cur = start + n
+    while rem > 0 {
+        let byte_idx = (cur - 1) / 8
+        let bit_in_byte = (cur - 1) % 8
+        let take = if rem < bit_in_byte + 1 { rem } else { bit_in_byte + 1 }
+        let shift = bit_in_byte + 1 - take
+        let mask = ((1u64 << take) - 1)
+        let bits = (r.b[byte_idx].to_u64() >> shift) & mask
+        val = (val << take) | bits
+        cur -= take
+        rem -= take
+    }
+    val
+}
+
+/// Peeks up to `n` bits (padding with 0 on the right if fewer than `n` bits remain).
+fn RevBits.peek_padded(r: RevBits, n: u64) -> u64 {
+    if n == 0 || r.bit_pos == 0 { return 0 }
+    let avail = if r.bit_pos < n { r.bit_pos } else { n }
+    let val: u64 = 0
+    let rem = avail
+    let cur = r.bit_pos
+    while rem > 0 {
+        let byte_idx = (cur - 1) / 8
+        let bit_in_byte = (cur - 1) % 8
+        let take = if rem < bit_in_byte + 1 { rem } else { bit_in_byte + 1 }
+        let shift = bit_in_byte + 1 - take
+        let mask = (1u64 << take) - 1
+        let bits = (r.b[byte_idx].to_u64() >> shift) & mask
+        val = (val << take) | bits
+        cur -= take
+        rem -= take
+    }
+    val << (n - avail)
+}
+
+fn RevBits.consume(mut r: RevBits, n: u64) fails { ears.tensors.Wrong } {
+    if n > r.bit_pos { fail ears.tensors.Wrong { why: "zstd: bitstream consume underflow" } }
+    r.bit_pos -= n
+}
+
+// ---------------------------------------------------------------------------
+// FSE Table (RFC 8878 §4.1.1)
+// ---------------------------------------------------------------------------
+
+struct FseTable {
+    log: u64,
+    sym: Vec<u8>,
+    nbits: Vec<u8>,
+    baseline: Vec<u32>,
+}
+
+fn FseTable.rle(symbol: u8) -> FseTable {
+    FseTable { log: 0, sym: [symbol].to_vec(), nbits: [0u8].to_vec(), baseline: [0u32].to_vec() }
+}
+
+fn FseTable.build(norm: [i32], log: u64) -> FseTable fails { ears.tensors.Wrong } {
+    let size = 1u64 << log
+    let mask = size - 1
+    let step = (size >> 1) + (size >> 3) + 3
+    let sym = Vec.filled<u8>(size, 0)
+    let nbits = Vec.filled<u8>(size, 0)
+    let baseline = Vec.filled<u32>(size, 0)
+    let next_state = Vec.filled<u32>(norm.len(), 0)
+
+    let high = size
+    for s in 0..norm.len() {
+        if norm[s] == -1 {
+            if high == 0 { fail ears.tensors.Wrong { why: "zstd: FSE table overflow" } }
+            high -= 1
+            sym[high] = s.to_u8()
+            next_state[s] = 1
+        } else if norm[s] > 0 {
+            next_state[s] = norm[s].to_u32()
+        }
+    }
+
+    let pos: u64 = 0
+    for s in 0..norm.len() {
+        if norm[s] <= 0 { continue }
+        for _ in 0..norm[s].to_u64() {
+            sym[pos] = s.to_u8()
+            pos = (pos + step) & mask
+            while pos >= high { pos = (pos + step) & mask }
+        }
+    }
+    if pos != 0 { fail ears.tensors.Wrong { why: "zstd: FSE symbol distribution mismatch" } }
+
+    for i in 0..size {
+        let s = sym[i].to_u64()
+        let ns = next_state[s]
+        next_state[s] = ns + 1
+        let nb: u64 = 0
+        let v = ns.to_u64()
+        while (v << nb) < size { nb += 1 }
+        nbits[i] = nb.to_u8()
+        baseline[i] = ((v << nb) - size).to_u32()
+    }
+    FseTable { log, sym, nbits, baseline }
+}
+
+/// Reads an FSE distribution header from `b[start..]` and returns `(table, bytes_consumed)`.
+fn read_fse_table(b: [u8], start: u64, max_sym: u64, max_log: u64) -> (FseTable, u64) fails { ears.tensors.Wrong } {
+    if start >= b.len() { fail ears.tensors.Wrong { why: "zstd: truncated FSE header" } }
+    let bit_off: u64 = start * 8
+    let max_bits = b.len() * 8
+
+    // Forward LSB-first bit helper
+    let accuracy_log = (read_fwd_bits(b, bit_off, 4, max_bits)?) + 5
+    bit_off += 4
+    if accuracy_log > max_log { fail ears.tensors.Wrong { why: "zstd: FSE accuracy log too large" } }
+
+    let rem: i32 = (1u64 << accuracy_log).to_i32() + 1
+    let thresh: i32 = 1 << accuracy_log.to_i32()
+    let nb: u64 = accuracy_log + 1
+    let norm = Vec.filled<i32>(max_sym + 1, 0)
+    let sym: u64 = 0
+    let prev_zero = false
+
+    while rem > 1 && sym <= max_sym {
+        if prev_zero {
+            loop {
+                let rep = read_fwd_bits(b, bit_off, 2, max_bits)?
+                bit_off += 2
+                sym += rep
+                if rep != 3 { break }
+            }
+            if sym > max_sym { break }
+        }
+        let max_val = 2 * thresh - 1 - rem
+        let low_bits = nb - 1
+        let small = read_fwd_bits(b, bit_off, low_bits, max_bits)?.to_i32()
+        let count: i32 = 0
+        if small < max_val {
+            bit_off += low_bits
+            count = small
+        } else {
+            let full = read_fwd_bits(b, bit_off, nb, max_bits)?.to_i32()
+            bit_off += nb
+            count = full
+            if count >= thresh { count -= max_val }
+        }
+        count -= 1
+        if count == -1 { rem -= 1 } else { rem -= count }
+        if rem < 1 { fail ears.tensors.Wrong { why: "zstd: corrupted FSE probability sum" } }
+        norm[sym] = count
+        sym += 1
+        prev_zero = count == 0
+        while rem < thresh && nb > 1 {
+            nb -= 1
+            thresh = thresh >> 1
+        }
+    }
+    if rem != 1 { fail ears.tensors.Wrong { why: "zstd: FSE table did not sum to 1" } }
+    let consumed = (bit_off + 7) / 8 - start
+    let tbl = FseTable.build(norm[0..sym], accuracy_log)?
+    (tbl, consumed)
+}
+
+fn read_fwd_bits(b: [u8], bit_off: u64, n: u64, max_bits: u64) -> u64 fails { ears.tensors.Wrong } {
+    if n == 0 { return 0 }
+    if bit_off + n > max_bits { fail ears.tensors.Wrong { why: "zstd: FSE header truncated" } }
+    let val: u64 = 0
+    for i in 0..n {
+        let p = bit_off + i
+        let bit = (b[p / 8].to_u64() >> (p % 8)) & 1
+        val = val | (bit << i)
+    }
+    val
+}
+
+// ---------------------------------------------------------------------------
+// Predefined FSE tables (RFC 8878 §3.1.1.3.2.2)
+// ---------------------------------------------------------------------------
+
+fn predefined_ll() -> FseTable fails { ears.tensors.Wrong } {
+    let d: [i32; 36] = [
+        4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1,
+        -1, -1, -1, -1,
+    ]
+    FseTable.build(d, 6)?
+}
+
+fn predefined_of() -> FseTable fails { ears.tensors.Wrong } {
+    let d: [i32; 29] = [
+        1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1,
+    ]
+    FseTable.build(d, 5)?
+}
+
+fn predefined_ml() -> FseTable fails { ears.tensors.Wrong } {
+    let d: [i32; 53] = [
+        1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1,
+        -1, -1, -1, -1, -1,
+    ]
+    FseTable.build(d, 6)?
+}
+
+// ---------------------------------------------------------------------------
+// Huffman Table (RFC 8878 §4.2.1)
+// ---------------------------------------------------------------------------
+
+struct HuffTable {
+    max_bits: u64,
+    sym: Vec<u8>,
+    nbits: Vec<u8>,
+}
+
+fn read_huff_table(b: [u8], start: u64) -> (HuffTable, u64) fails { ears.tensors.Wrong } {
+    if start >= b.len() { fail ears.tensors.Wrong { why: "zstd: truncated Huffman header" } }
+    let hbyte = b[start].to_u64()
+    let weights = Vec.new<u8>()
+    let consumed: u64 = 0
+
+    if hbyte >= 128 {
+        let n_w = hbyte - 127
+        let n_bytes = (n_w + 1) / 2
+        if start + 1 + n_bytes > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated direct Huffman weights" } }
+        for i in 0..n_w {
+            let byte = b[start + 1 + i / 2]
+            let w = if (i % 2) == 0 { byte >> 4 } else { byte & 15 }
+            weights.push(w)
+        }
+        consumed = 1 + n_bytes
+    } else {
+        let comp_len = hbyte
+        if start + 1 + comp_len > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated FSE Huffman weights" } }
+        let (fse, hdr_len) = read_fse_table(b, start + 1, 12, 6)?
+        if hdr_len > comp_len { fail ears.tensors.Wrong { why: "zstd: FSE weight header overflow" } }
+        let stream = b[start + 1 + hdr_len..start + 1 + comp_len]
+        let br = RevBits.new(stream)?
+        let st1 = br.read(fse.log)?
+        let st2 = br.read(fse.log)?
+        loop {
+            weights.push(fse.sym[st1])
+            let nb1 = fse.nbits[st1].to_u64()
+            if br.bit_pos < nb1 {
+                weights.push(fse.sym[st2])
+                break
+            }
+            st1 = fse.baseline[st1].to_u64() + br.read(nb1)?
+            weights.push(fse.sym[st2])
+            let nb2 = fse.nbits[st2].to_u64()
+            if br.bit_pos < nb2 {
+                weights.push(fse.sym[st1])
+                break
+            }
+            st2 = fse.baseline[st2].to_u64() + br.read(nb2)?
+            if weights.len() > 256 { fail ears.tensors.Wrong { why: "zstd: too many Huffman weights" } }
+        }
+        consumed = 1 + comp_len
+    }
+
+    if weights.len() == 0 || weights.len() > 255 { fail ears.tensors.Wrong { why: "zstd: invalid Huffman weight count" } }
+    let wsum: u64 = 0
+    for w in weights {
+        if w > 0 { wsum += 1u64 << (w.to_u64() - 1) }
+    }
+    let max_bits: u64 = 1
+    while (1u64 << max_bits) <= wsum { max_bits += 1 }
+    if max_bits > 11 { fail ears.tensors.Wrong { why: "zstd: Huffman max_bits > 11" } }
+    let rem = (1u64 << max_bits) - wsum
+    if rem == 0 || (rem & (rem - 1)) != 0 { fail ears.tensors.Wrong { why: "zstd: invalid Huffman weight sum" } }
+    let last_w: u64 = 1
+    while (1u64 << (last_w - 1)) < rem { last_w += 1 }
+    weights.push(last_w.to_u8())
+
+    // Build canonical lookup table (size 1 << max_bits)
+    let rank_count = Vec.filled<u64>(13, 0)
+    for w in weights {
+        if w > 0 { rank_count[w.to_u64()] += 1 }
+    }
+    let rank_idx = Vec.filled<u64>(13, 0)
+    let cur: u64 = 0
+    for w in 1..max_bits + 1 {
+        rank_idx[w] = cur
+        cur += rank_count[w] * (1u64 << (w - 1))
+    }
+    let tsize = 1u64 << max_bits
+    if cur != tsize { fail ears.tensors.Wrong { why: "zstd: Huffman table incomplete" } }
+    let sym = Vec.filled<u8>(tsize, 0)
+    let nbits = Vec.filled<u8>(tsize, 0)
+    for s in 0..weights.len() {
+        let w = weights[s].to_u64()
+        if w == 0 { continue }
+        let nb = (max_bits + 1 - w).to_u8()
+        let span = 1u64 << (w - 1)
+        let idx = rank_idx[w]
+        rank_idx[w] = idx + span
+        for j in 0..span {
+            sym[idx + j] = s.to_u8()
+            nbits[idx + j] = nb
+        }
+    }
+    (HuffTable { max_bits, sym, nbits }, consumed)
+}
+
+fn decode_huff_stream(h: HuffTable, stream: [u8], mut out: Vec<u8>) fails { ears.tensors.Wrong } {
+    let br = RevBits.new(stream)?
+    let mb = h.max_bits
+    while br.bit_pos > 0 {
+        let idx = br.peek_padded(mb)
+        let nb = h.nbits[idx].to_u64()
+        if nb == 0 || nb > br.bit_pos { fail ears.tensors.Wrong { why: "zstd: invalid Huffman code" } }
+        br.consume(nb)?
+        out.push(h.sym[idx])
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sequence decoding tables (RFC 8878 §3.1.1.3.2.1)
+// ---------------------------------------------------------------------------
+
+fn ll_base_bits(code: u64) -> (u64, u64) {
+    if code < 16 { return (code, 0) }
+    let bases: [u64; 20] = [
+        16, 18, 20, 22, 24, 28, 32, 40, 48, 64,
+        128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
+    ]
+    let bits: [u64; 20] = [
+        1, 1, 1, 1, 2, 2, 3, 3, 4, 6,
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    ]
+    (bases[code - 16], bits[code - 16])
+}
+
+fn ml_base_bits(code: u64) -> (u64, u64) {
+    if code < 32 { return (code + 3, 0) }
+    let bases: [u64; 21] = [
+        35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99,
+        131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539,
+    ]
+    let bits: [u64; 21] = [
+        1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5,
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    ]
+    (bases[code - 32], bits[code - 32])
+}
+
+// ---------------------------------------------------------------------------
+// Frame & Block Decompressor
+// ---------------------------------------------------------------------------
+
+struct FrameState {
+    huff: Vec<HuffTable>,
+    ll: Vec<FseTable>,
+    of: Vec<FseTable>,
+    ml: Vec<FseTable>,
+    rep1: u64,
+    rep2: u64,
+    rep3: u64,
+}
+
+fn u16_le(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+
+fn decode_compressed_block(blk: [u8], mut st: FrameState, mut out: Vec<u8>) fails { ears.tensors.Wrong } {
+    if blk.len() == 0 { fail ears.tensors.Wrong { why: "zstd: empty compressed block" } }
+    // 1. Literals section
+    let b0 = blk[0].to_u64()
+    let lit_type = b0 & 3
+    let size_fmt = (b0 >> 2) & 3
+    let pos: u64 = 0
+    let lits = Vec.new<u8>()
+
+    if lit_type == 0 || lit_type == 1 {
+        let regen: u64 = 0
+        if size_fmt == 0 || size_fmt == 2 {
+            regen = b0 >> 3
+            pos = 1
+        } else if size_fmt == 1 {
+            if blk.len() < 2 { fail ears.tensors.Wrong { why: "zstd: truncated literal header" } }
+            regen = (b0 >> 4) | (blk[1].to_u64() << 4)
+            pos = 2
+        } else {
+            if blk.len() < 3 { fail ears.tensors.Wrong { why: "zstd: truncated literal header" } }
+            regen = (b0 >> 4) | (blk[1].to_u64() << 4) | (blk[2].to_u64() << 12)
+            pos = 3
+        }
+        if lit_type == 0 {
+            if pos + regen > blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated raw literals" } }
+            for i in 0..regen { lits.push(blk[pos + i]) }
+            pos += regen
+        } else {
+            if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated RLE literal" } }
+            let byte = blk[pos]
+            pos += 1
+            for _ in 0..regen { lits.push(byte) }
+        }
+    } else {
+        let regen: u64 = 0
+        let comp: u64 = 0
+        let four_streams = size_fmt != 0
+        if size_fmt == 0 || size_fmt == 1 {
+            if blk.len() < 3 { fail ears.tensors.Wrong { why: "zstd: truncated compressed literal header" } }
+            let v = b0 | (blk[1].to_u64() << 8) | (blk[2].to_u64() << 16)
+            regen = (v >> 4) & 0x3ff
+            comp = (v >> 14) & 0x3ff
+            pos = 3
+        } else if size_fmt == 2 {
+            if blk.len() < 4 { fail ears.tensors.Wrong { why: "zstd: truncated compressed literal header" } }
+            let v = ears.tensors.u32_at(blk, 0).to_u64()
+            regen = (v >> 4) & 0x3fff
+            comp = (v >> 18) & 0x3fff
+            pos = 4
+        } else {
+            if blk.len() < 5 { fail ears.tensors.Wrong { why: "zstd: truncated compressed literal header" } }
+            let v = ears.tensors.u32_at(blk, 0).to_u64() | (blk[4].to_u64() << 32)
+            regen = (v >> 4) & 0x3ffff
+            comp = (v >> 22) & 0x3ffff
+            pos = 5
+        }
+        if pos + comp > blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated compressed literals" } }
+        let lit_end = pos + comp
+        if lit_type == 2 {
+            let (ht, hused) = read_huff_table(blk, pos)?
+            st.huff = [ht]
+            pos += hused
+        } else if st.huff.len() == 0 {
+            fail ears.tensors.Wrong { why: "zstd: treeless literals without prior Huffman table" }
+        }
+        if pos > lit_end { fail ears.tensors.Wrong { why: "zstd: Huffman header past literals end" } }
+        let ht = st.huff[0]
+        if !four_streams {
+            decode_huff_stream(ht, blk[pos..lit_end], mut lits)?
+        } else {
+            if pos + 6 > lit_end { fail ears.tensors.Wrong { why: "zstd: truncated 4-stream jump table" } }
+            let l1 = u16_le(blk, pos)
+            let l2 = u16_le(blk, pos + 2)
+            let l3 = u16_le(blk, pos + 4)
+            let s1 = pos + 6
+            let s2 = s1 + l1
+            let s3 = s2 + l2
+            let s4 = s3 + l3
+            if s4 > lit_end { fail ears.tensors.Wrong { why: "zstd: 4-stream jump table out of bounds" } }
+            decode_huff_stream(ht, blk[s1..s2], mut lits)?
+            decode_huff_stream(ht, blk[s2..s3], mut lits)?
+            decode_huff_stream(ht, blk[s3..s4], mut lits)?
+            decode_huff_stream(ht, blk[s4..lit_end], mut lits)?
+        }
+        if lits.len() != regen { fail ears.tensors.Wrong { why: "zstd: literal regenerated size mismatch" } }
+        pos = lit_end
+    }
+
+    // 2. Sequences section
+    if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: missing sequences section" } }
+    let n0 = blk[pos].to_u64()
+    pos += 1
+    let num_seq: u64 = 0
+    if n0 == 0 {
+        for c in lits { out.push(c) }
+        return
+    } else if n0 < 128 {
+        num_seq = n0
+    } else if n0 < 255 {
+        if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated sequence count" } }
+        num_seq = ((n0 - 128) << 8) + blk[pos].to_u64()
+        pos += 1
+    } else {
+        if pos + 2 > blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated sequence count" } }
+        num_seq = u16_le(blk, pos) + 0x7F00
+        pos += 2
+    }
+
+    if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: missing sequence modes byte" } }
+    let modes = blk[pos].to_u64()
+    pos += 1
+    let ll_mode = (modes >> 6) & 3
+    let of_mode = (modes >> 4) & 3
+    let ml_mode = (modes >> 2) & 3
+
+    // Load LL, OF, ML FSE tables
+    if ll_mode == 0 { st.ll = [predefined_ll()?] }
+    else if ll_mode == 1 {
+        if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated LL RLE" } }
+        st.ll = [FseTable.rle(blk[pos])]
+        pos += 1
+    } else if ll_mode == 2 {
+        let (t, used) = read_fse_table(blk, pos, 35, 9)?
+        st.ll = [t]
+        pos += used
+    } else if st.ll.len() == 0 { fail ears.tensors.Wrong { why: "zstd: repeat LL table without prior table" } }
+
+    if of_mode == 0 { st.of = [predefined_of()?] }
+    else if of_mode == 1 {
+        if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated OF RLE" } }
+        st.of = [FseTable.rle(blk[pos])]
+        pos += 1
+    } else if of_mode == 2 {
+        let (t, used) = read_fse_table(blk, pos, 31, 8)?
+        st.of = [t]
+        pos += used
+    } else if st.of.len() == 0 { fail ears.tensors.Wrong { why: "zstd: repeat OF table without prior table" } }
+
+    if ml_mode == 0 { st.ml = [predefined_ml()?] }
+    else if ml_mode == 1 {
+        if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: truncated ML RLE" } }
+        st.ml = [FseTable.rle(blk[pos])]
+        pos += 1
+    } else if ml_mode == 2 {
+        let (t, used) = read_fse_table(blk, pos, 52, 9)?
+        st.ml = [t]
+        pos += used
+    } else if st.ml.len() == 0 { fail ears.tensors.Wrong { why: "zstd: repeat ML table without prior table" } }
+
+    if pos >= blk.len() { fail ears.tensors.Wrong { why: "zstd: missing sequence bitstream" } }
+    let ll_t = st.ll[0]
+    let of_t = st.of[0]
+    let ml_t = st.ml[0]
+    let br = RevBits.new(blk[pos..])?
+    let ll_st = br.read(ll_t.log)?
+    let of_st = br.read(of_t.log)?
+    let ml_st = br.read(ml_t.log)?
+
+    let lit_pos: u64 = 0
+    for seq_i in 0..num_seq {
+        let ll_code = ll_t.sym[ll_st].to_u64()
+        let of_code = of_t.sym[of_st].to_u64()
+        let ml_code = ml_t.sym[ml_st].to_u64()
+
+        // Extra bits in RFC 8878 order: OF, ML, LL
+        let raw_off = (1u64 << of_code) + br.read(of_code)?
+        let (ml_base, ml_eb) = ml_base_bits(ml_code)
+        let match_len = ml_base + br.read(ml_eb)?
+        let (ll_base, ll_eb) = ll_base_bits(ll_code)
+        let lit_len = ll_base + br.read(ll_eb)?
+
+        // Update FSE states (RFC 8878 order: LL, ML, OF) except on final sequence
+        if seq_i + 1 < num_seq {
+            ll_st = ll_t.baseline[ll_st].to_u64() + br.read(ll_t.nbits[ll_st].to_u64())?
+            ml_st = ml_t.baseline[ml_st].to_u64() + br.read(ml_t.nbits[ml_st].to_u64())?
+            of_st = of_t.baseline[of_st].to_u64() + br.read(of_t.nbits[of_st].to_u64())?
+        }
+
+        // Resolve repeat offsets (RFC 8878 §3.1.1.5)
+        let offset: u64 = 0
+        if raw_off > 3 {
+            offset = raw_off - 3
+            st.rep3 = st.rep2
+            st.rep2 = st.rep1
+            st.rep1 = offset
+        } else {
+            let idx = if lit_len == 0 { raw_off } else { raw_off - 1 }
+            if idx == 0 {
+                offset = st.rep1
+            } else if idx == 1 {
+                offset = st.rep2
+                st.rep2 = st.rep1
+                st.rep1 = offset
+            } else if idx == 2 {
+                offset = st.rep3
+                st.rep3 = st.rep2
+                st.rep2 = st.rep1
+                st.rep1 = offset
+            } else {
+                if st.rep1 <= 1 { fail ears.tensors.Wrong { why: "zstd: invalid repeat offset" } }
+                offset = st.rep1 - 1
+                st.rep3 = st.rep2
+                st.rep2 = st.rep1
+                st.rep1 = offset
+            }
+        }
+
+        if lit_pos + lit_len > lits.len() { fail ears.tensors.Wrong { why: "zstd: literal copy out of bounds" } }
+        for j in 0..lit_len { out.push(lits[lit_pos + j]) }
+        lit_pos += lit_len
+
+        if offset == 0 || offset > out.len() { fail ears.tensors.Wrong { why: "zstd: match offset out of bounds" } }
+        let match_start = out.len() - offset
+        for j in 0..match_len { out.push(out[match_start + j]) }
+    }
+
+    // Remaining trailing literals
+    while lit_pos < lits.len() {
+        out.push(lits[lit_pos])
+        lit_pos += 1
+    }
+}
+
+/// Decompresses one or more concatenated RFC 8878 Zstandard frames in `b`.
+pub fn decompress(b: [u8]) -> Vec<u8> fails { ears.tensors.Wrong } {
+    let out = Vec.new<u8>()
+    let at: u64 = 0
+    while at < b.len() {
+        if at + 4 > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated frame magic" } }
+        let magic = ears.tensors.u32_at(b, at)
+        at += 4
+        // Skippable frame
+        if magic >= 0x184D2A50 && magic <= 0x184D2A5F {
+            if at + 4 > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated skippable frame" } }
+            let sz = ears.tensors.u32_at(b, at).to_u64()
+            at += 4 + sz
+            if at > b.len() { fail ears.tensors.Wrong { why: "zstd: skippable frame out of bounds" } }
+            continue
+        }
+        if magic != ZSTD_MAGIC { fail ears.tensors.Wrong { why: "zstd: invalid frame magic" } }
+        if at >= b.len() { fail ears.tensors.Wrong { why: "zstd: truncated frame header" } }
+        let fhd = b[at].to_u64()
+        at += 1
+        let fcs_flag = (fhd >> 6) & 3
+        let single_seg = ((fhd >> 5) & 1) != 0
+        let has_checksum = ((fhd >> 2) & 1) != 0
+        let dict_flag = fhd & 3
+        if !single_seg {
+            if at >= b.len() { fail ears.tensors.Wrong { why: "zstd: truncated window descriptor" } }
+            at += 1
+        }
+        let dict_bytes: u64 = if dict_flag == 0 { 0 } else if dict_flag == 1 { 1 } else if dict_flag == 2 { 2 } else { 4 }
+        if dict_bytes > 0 { fail ears.tensors.Wrong { why: "zstd: external dictionaries not supported" } }
+        let fcs_bytes: u64 = if fcs_flag == 0 { if single_seg { 1 } else { 0 } } else if fcs_flag == 1 { 2 } else if fcs_flag == 2 { 4 } else { 8 }
+        if at + fcs_bytes > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated frame content size" } }
+        at += fcs_bytes
+
+        let st = FrameState {
+            huff: Vec.new(),
+            ll: Vec.new(),
+            of: Vec.new(),
+            ml: Vec.new(),
+            rep1: 1,
+            rep2: 4,
+            rep3: 8,
+        }
+        loop {
+            if at + 3 > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated block header" } }
+            let bh = b[at].to_u64() | (b[at + 1].to_u64() << 8) | (b[at + 2].to_u64() << 16)
+            at += 3
+            let last_block = (bh & 1) != 0
+            let btype = (bh >> 1) & 3
+            let bsize = bh >> 3
+            if btype == 0 {
+                if at + bsize > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated raw block" } }
+                for i in 0..bsize { out.push(b[at + i]) }
+                at += bsize
+            } else if btype == 1 {
+                if at >= b.len() { fail ears.tensors.Wrong { why: "zstd: truncated RLE block" } }
+                let byte = b[at]
+                at += 1
+                for _ in 0..bsize { out.push(byte) }
+            } else if btype == 2 {
+                if at + bsize > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated compressed block" } }
+                decode_compressed_block(b[at..at + bsize], mut st, mut out)?
+                at += bsize
+            } else {
+                fail ears.tensors.Wrong { why: "zstd: reserved block type 3" }
+            }
+            if last_block { break }
+        }
+        if has_checksum {
+            if at + 4 > b.len() { fail ears.tensors.Wrong { why: "zstd: truncated content checksum" } }
+            at += 4
+        }
+    }
+    out
+}
