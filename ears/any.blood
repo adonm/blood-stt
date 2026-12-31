@@ -51,6 +51,13 @@ pub fn Model.voted(mut m: Model, x: [f32], code: str, offsets: [u64]) -> str nee
     ears.voice.consensus(said)
 }
 
+/// Same as `voted`, breaking disagreements with a ternary language model `lm` and SentencePiece `spm`.
+pub fn Model.voted_lm(mut m: Model, x: [f32], code: str, offsets: [u64], lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let l = m.told(code)?
+    let said = std.tasks.par_map_dynamic(offsets, 1) { n => m.once(ears.voice.pad_front(x, n), l) }
+    lm.pick(said, spm, weight)
+}
+
 /// What one person says before another goes on. `from`, `to`: seconds. `who`: 1 for the first who spoke.
 pub struct Line { pub who: u64, pub from: f64, pub to: f64, pub words: str }
 

@@ -1,0 +1,913 @@
+//! Ternary BitNet-b1.58 causal language model (`TLM1` format, optionally gzip-compressed) and
+//! minimal SentencePiece Unigram tokenizer, written in pure Blood with zero external libraries.
+namespace ears.tlm
+
+const SPM_NORMAL: u32 = 1
+const SPM_UNKNOWN: u32 = 2
+const SPM_CONTROL: u32 = 3
+const SPM_BYTE: u32 = 6
+
+/// SentencePiece Unigram piece table parsed directly from a `.model` protobuf file.
+pub struct Spm {
+    pub pieces: Vec<str>,
+    scores: Vec<f32>,
+    kinds: Vec<u32>,
+    by_piece: Map<str, u64>,
+    byte_id: Vec<i32>,
+    unk_id: u64,
+    max_len: u64,
+    add_dummy_prefix: bool,
+    remove_extra_ws: bool,
+}
+
+fn read_varint(b: [u8], start: u64) -> (u64, u64) fails { ears.tensors.Wrong } {
+    let at = start
+    let v: u64 = 0
+    let sh: u64 = 0
+    loop {
+        if at >= b.len() { fail ears.tensors.Wrong { why: "spm: truncated varint" } }
+        let x = b[at].to_u64()
+        at += 1
+        v = v | ((x & 0x7f) << sh)
+        if (x & 0x80) == 0 { return (v, at) }
+        sh += 7
+        if sh > 63 { fail ears.tensors.Wrong { why: "spm: bad varint" } }
+    }
+}
+
+fn parse_hex_byte(s: str) -> Option<u8> {
+    if s.len() != 6 || !s.starts_with("<0x") || !s.ends_with(">") { return .None }
+    let hi = hex_nibble(s.byte(3))
+    let lo = hex_nibble(s.byte(4))
+    if hi < 0 || lo < 0 { return .None }
+    .Some((hi * 16 + lo).to_u8())
+}
+
+fn hex_nibble(c: u8) -> i32 {
+    if c >= 48 && c <= 57 { return (c - 48).to_i32() }
+    if c >= 65 && c <= 70 { return (c - 55).to_i32() }
+    if c >= 97 && c <= 102 { return (c - 87).to_i32() }
+    -1
+}
+
+/// Parses a SentencePiece `.model` protobuf into `Spm`.
+pub fn Spm.parse(b: [u8]) -> Spm fails { ears.tensors.Wrong } {
+    let pieces = Vec.new<str>()
+    let scores = Vec.new<f32>()
+    let kinds = Vec.new<u32>()
+    let by_piece = Map.new<str, u64>()
+    let byte_id = Vec.filled<i32>(256, -1)
+    let unk_id: u64 = 0
+    let max_len: u64 = 0
+    let add_dummy_prefix = true
+    let remove_extra_ws = true
+
+    let at: u64 = 0
+    while at < b.len() {
+        let (key, n1) = read_varint(b, at)?
+        at = n1
+        let field = key >> 3
+        let wt = key & 7
+        if wt == 0 {
+            let (_, n2) = read_varint(b, at)?
+            at = n2
+        } else if wt == 1 {
+            if at + 8 > b.len() { fail ears.tensors.Wrong { why: "spm: truncated fixed64" } }
+            at += 8
+        } else if wt == 5 {
+            if at + 4 > b.len() { fail ears.tensors.Wrong { why: "spm: truncated fixed32" } }
+            at += 4
+        } else if wt == 2 {
+            let (sz, n2) = read_varint(b, at)?
+            at = n2
+            if at + sz > b.len() { fail ears.tensors.Wrong { why: "spm: truncated field" } }
+            let sub = b[at..at + sz]
+            at += sz
+            if field == 1 {
+                let piece = ""
+                let score: f32 = 0.0
+                let kind: u32 = SPM_NORMAL
+                let j: u64 = 0
+                while j < sub.len() {
+                    let (sk, j1) = read_varint(sub, j)?
+                    j = j1
+                    let sf = sk >> 3
+                    let swt = sk & 7
+                    if swt == 0 {
+                        let (sv, j2) = read_varint(sub, j)?
+                        j = j2
+                        if sf == 3 { kind = sv.to_u32() }
+                    } else if swt == 1 {
+                        if j + 8 > sub.len() { fail ears.tensors.Wrong { why: "spm: truncated piece fixed64" } }
+                        j += 8
+                    } else if swt == 5 {
+                        if j + 4 > sub.len() { fail ears.tensors.Wrong { why: "spm: truncated piece fixed32" } }
+                        if sf == 2 { score = ears.tensors.f32_at(sub, j) }
+                        j += 4
+                    } else if swt == 2 {
+                        let (ssz, j2) = read_varint(sub, j)?
+                        j = j2
+                        if j + ssz > sub.len() { fail ears.tensors.Wrong { why: "spm: truncated piece bytes" } }
+                        if sf == 1 { piece = std.text.from_utf8_lossy(sub[j..j + ssz]) }
+                        j += ssz
+                    } else {
+                        fail ears.tensors.Wrong { why: "spm: unsupported wire type" }
+                    }
+                }
+                let id = pieces.len()
+                if kind == SPM_UNKNOWN { unk_id = id }
+                if kind == SPM_BYTE {
+                    if parse_hex_byte(piece) is .Some(bv) { byte_id[bv.to_u64()] = id.to_i32() }
+                } else if kind == SPM_NORMAL && piece.len() > 0 {
+                    by_piece.insert(piece.clone(), id)
+                    if piece.len() > max_len { max_len = piece.len() }
+                }
+                pieces.push(piece)
+                scores.push(score)
+                kinds.push(kind)
+            } else if field == 3 {
+                let j: u64 = 0
+                while j < sub.len() {
+                    let (sk, j1) = read_varint(sub, j)?
+                    j = j1
+                    let sf = sk >> 3
+                    let swt = sk & 7
+                    if swt == 0 {
+                        let (sv, j2) = read_varint(sub, j)?
+                        j = j2
+                        if sf == 3 { add_dummy_prefix = sv != 0 }
+                        if sf == 4 { remove_extra_ws = sv != 0 }
+                    } else if swt == 1 {
+                        if j + 8 > sub.len() { fail ears.tensors.Wrong { why: "spm: truncated norm fixed64" } }
+                        j += 8
+                    } else if swt == 5 {
+                        if j + 4 > sub.len() { fail ears.tensors.Wrong { why: "spm: truncated norm fixed32" } }
+                        j += 4
+                    } else if swt == 2 {
+                        let (ssz, j2) = read_varint(sub, j)?
+                        j = j2
+                        if j + ssz > sub.len() { fail ears.tensors.Wrong { why: "spm: truncated norm bytes" } }
+                        j += ssz
+                    } else {
+                        fail ears.tensors.Wrong { why: "spm: unsupported wire type" }
+                    }
+                }
+            }
+        } else {
+            fail ears.tensors.Wrong { why: "spm: unsupported wire type" }
+        }
+    }
+    if pieces.len() == 0 { fail ears.tensors.Wrong { why: "spm: no pieces found" } }
+    Spm { pieces, scores, kinds, by_piece, byte_id, unk_id, max_len, add_dummy_prefix, remove_extra_ws }
+}
+
+/// Loads a SentencePiece `.model` or `.model.gz` file.
+pub fn Spm.open(path: str) -> Spm needs { std.sys.Fs } fails { ears.tensors.Wrong } {
+    let b = ears.voice.read(path)?
+    Spm.parse(b)?
+}
+
+fn is_ws_char(c: u32) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
+
+fn normalize_spm_text(text: str, add_dummy_prefix: bool, remove_extra_ws: bool) -> str {
+    let chars = Vec.new<u32>()
+    for c: u32 in text.chars() { chars.push(c) }
+    let i: u64 = 0
+    let end = chars.len()
+    if remove_extra_ws {
+        while i < end && is_ws_char(chars[i]) { i += 1 }
+        while end > i && is_ws_char(chars[end - 1]) { end -= 1 }
+    }
+    let out = ""
+    if i >= end { return out }
+    if add_dummy_prefix { out.push("\u{2581}") }
+    let prev_ws = false
+    while i < end {
+        let c = chars[i]
+        if is_ws_char(c) {
+            if !remove_extra_ws || !prev_ws { out.push("\u{2581}") }
+            prev_ws = true
+        } else {
+            out.push(std.text.from_scalar(c))
+            prev_ws = false
+        }
+        i += 1
+    }
+    out
+}
+
+/// Encodes `text` into SentencePiece Unigram token IDs via Viterbi segmentation.
+pub fn Spm.encode(spm: Spm, text: str) -> Vec<u64> {
+    let norm = normalize_spm_text(text, spm.add_dummy_prefix, spm.remove_extra_ws)
+    let n = norm.len()
+    let out = Vec.new<u64>()
+    if n == 0 { return out }
+    let neg_inf: f32 = -1000000000.0
+    let dp = Vec.filled<f32>(n + 1, neg_inf)
+    let back_pos = Vec.filled<u64>(n + 1, 0)
+    let back_id = Vec.filled<u64>(n + 1, spm.unk_id)
+    dp[0] = 0.0
+    for i in 0..n {
+        if dp[i] <= neg_inf * 0.5 { continue }
+        let matched = false
+        if norm.is_char_boundary(i) {
+            let limit = if i + spm.max_len < n { i + spm.max_len } else { n }
+            for j in i + 1..limit + 1 {
+                if !norm.is_char_boundary(j) { continue }
+                let sub = norm[i..j]
+                if try { spm.by_piece.get(sub)? } catch { _ => 999999999 } < spm.pieces.len() {
+                    let id = spm.by_piece.get(sub) catch { _ => 0 }
+                    let sc = dp[i] + spm.scores[id]
+                    if sc > dp[j] {
+                        dp[j] = sc
+                        back_pos[j] = i
+                        back_id[j] = id
+                    }
+                    matched = true
+                }
+            }
+        }
+        if !matched {
+            let b = norm.byte(i)
+            let bid = spm.byte_id[b.to_u64()]
+            let id = if bid >= 0 { bid.to_u64() } else { spm.unk_id }
+            let sc = dp[i] - 20.0
+            if sc > dp[i + 1] {
+                dp[i + 1] = sc
+                back_pos[i + 1] = i
+                back_id[i + 1] = id
+            }
+        }
+    }
+    let rev = Vec.new<u64>()
+    let cur = n
+    while cur > 0 {
+        rev.push(back_id[cur])
+        cur = back_pos[cur]
+    }
+    for k in 0..rev.len() { out.push(rev[rev.len() - 1 - k]) }
+    out
+}
+
+/// Decodes SentencePiece token IDs back to text.
+pub fn Spm.decode(spm: Spm, ids: [u64]) -> str {
+    let out = ""
+    let first = true
+    let strip = spm.add_dummy_prefix || spm.remove_extra_ws
+    for id in ids {
+        if id >= spm.pieces.len() { continue }
+        let kind = spm.kinds[id]
+        if kind == SPM_CONTROL { continue }
+        let p = spm.pieces[id].clone()
+        let s = if first && strip && p.starts_with("\u{2581}") { p[3..].clone() } else { p.clone() }
+        if s.len() > 0 { first = false }
+        out.push(s.replace("\u{2581}", " "))
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Minimal JSON parser for TLM1 headers
+// ---------------------------------------------------------------------------
+
+enum JVal {
+    Num(f64)
+    Str(str)
+    Arr(Vec<JVal>)
+    Obj(Map<str, JVal>)
+    Bool(bool)
+    Null
+}
+
+struct JReader {
+    b: [u8],
+    at: u64,
+}
+
+fn JReader.skip_ws(mut r: JReader) {
+    while r.at < r.b.len() {
+        let c = r.b[r.at]
+        if c == 32 || c == 9 || c == 10 || c == 13 { r.at += 1 } else { break }
+    }
+}
+
+fn JReader.parse_str(mut r: JReader) -> str fails { ears.tensors.Wrong } {
+    r.skip_ws()
+    if r.at >= r.b.len() || r.b[r.at] != 34 { fail ears.tensors.Wrong { why: "tlm: expected JSON string" } }
+    r.at += 1
+    let start = r.at
+    let has_esc = false
+    while r.at < r.b.len() && r.b[r.at] != 34 {
+        if r.b[r.at] == 92 {
+            has_esc = true
+            r.at += 2
+        } else {
+            r.at += 1
+        }
+    }
+    if r.at >= r.b.len() { fail ears.tensors.Wrong { why: "tlm: unterminated JSON string" } }
+    let end = r.at
+    r.at += 1
+    if !has_esc { return std.text.from_utf8_lossy(r.b[start..end]) }
+    let out = ""
+    let i = start
+    while i < end {
+        if r.b[i] == 92 && i + 1 < end {
+            i += 1
+            let c = r.b[i]
+            if c == 110 { out.push("\n") }
+            else if c == 116 { out.push("\t") }
+            else if c == 114 { out.push("\r") }
+            else { out.push(std.text.from_utf8_lossy(r.b[i..i + 1])) }
+        } else {
+            out.push(std.text.from_utf8_lossy(r.b[i..i + 1]))
+        }
+        i += 1
+    }
+    out
+}
+
+fn JReader.parse_val(mut r: JReader) -> JVal fails { ears.tensors.Wrong } {
+    r.skip_ws()
+    if r.at >= r.b.len() { fail ears.tensors.Wrong { why: "tlm: unexpected end of JSON" } }
+    let c = r.b[r.at]
+    if c == 34 { return .Str(r.parse_str()?) }
+    if c == 91 {
+        r.at += 1
+        let arr = Vec.new<JVal>()
+        r.skip_ws()
+        if r.at < r.b.len() && r.b[r.at] == 93 {
+            r.at += 1
+            return .Arr(arr)
+        }
+        loop {
+            arr.push(r.parse_val()?)
+            r.skip_ws()
+            if r.at >= r.b.len() { fail ears.tensors.Wrong { why: "tlm: unterminated JSON array" } }
+            if r.b[r.at] == 93 {
+                r.at += 1
+                return .Arr(arr)
+            }
+            if r.b[r.at] != 44 { fail ears.tensors.Wrong { why: "tlm: expected comma in JSON array" } }
+            r.at += 1
+        }
+    }
+    if c == 123 {
+        r.at += 1
+        let obj = Map.new<str, JVal>()
+        r.skip_ws()
+        if r.at < r.b.len() && r.b[r.at] == 125 {
+            r.at += 1
+            return .Obj(obj)
+        }
+        loop {
+            let k = r.parse_str()?
+            r.skip_ws()
+            if r.at >= r.b.len() || r.b[r.at] != 58 { fail ears.tensors.Wrong { why: "tlm: expected colon in JSON object" } }
+            r.at += 1
+            let v = r.parse_val()?
+            obj.insert(k, v)
+            r.skip_ws()
+            if r.at >= r.b.len() { fail ears.tensors.Wrong { why: "tlm: unterminated JSON object" } }
+            if r.b[r.at] == 125 {
+                r.at += 1
+                return .Obj(obj)
+            }
+            if r.b[r.at] != 44 { fail ears.tensors.Wrong { why: "tlm: expected comma in JSON object" } }
+            r.at += 1
+        }
+    }
+    if c == 116 && r.at + 4 <= r.b.len() {
+        r.at += 4
+        return .Bool(true)
+    }
+    if c == 102 && r.at + 5 <= r.b.len() {
+        r.at += 5
+        return .Bool(false)
+    }
+    if c == 110 && r.at + 4 <= r.b.len() {
+        r.at += 4
+        return .Null
+    }
+    let start = r.at
+    while r.at < r.b.len() {
+        let ch = r.b[r.at]
+        if (ch >= 48 && ch <= 57) || ch == 45 || ch == 43 || ch == 46 || ch == 101 || ch == 69 {
+            r.at += 1
+        } else {
+            break
+        }
+    }
+    let s = std.text.from_utf8_lossy(r.b[start..r.at])
+    let n = std.num.parse_f64(s) catch { _ => fail ears.tensors.Wrong { why: "tlm: bad JSON number $s" } }
+    .Num(n)
+}
+
+fn j_obj(v: JVal, what: str) -> Map<str, JVal> fails { ears.tensors.Wrong } {
+    if v is .Obj(m) { return m.clone() }
+    fail ears.tensors.Wrong { why: "tlm: expected object for $what" }
+}
+
+fn j_arr(v: JVal, what: str) -> Vec<JVal> fails { ears.tensors.Wrong } {
+    if v is .Arr(a) { return a.clone() }
+    fail ears.tensors.Wrong { why: "tlm: expected array for $what" }
+}
+
+fn j_str(v: JVal, what: str) -> str fails { ears.tensors.Wrong } {
+    if v is .Str(s) { return s.clone() }
+    fail ears.tensors.Wrong { why: "tlm: expected string for $what" }
+}
+
+fn j_u64(m: Map<str, JVal>, k: str) -> u64 fails { ears.tensors.Wrong } {
+    let v = m.get(k) catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $k" } }
+    if v is .Num(n) { return n.to_u64() }
+    fail ears.tensors.Wrong { why: "tlm: expected integer for $k" }
+}
+
+fn j_f32_or(m: Map<str, JVal>, k: str, def: f32) -> f32 {
+    let v = m.get(k) catch { _ => return def }
+    if v is .Num(n) { return n.to_f32() }
+    def
+}
+
+// ---------------------------------------------------------------------------
+// Quantized weight matrices: Ternary (-1, 0, +1) and INT4 group-quantized
+// ---------------------------------------------------------------------------
+
+/// Base-3 ternary linear layer packed for SIMD execution.
+pub struct Ternary {
+    pub rows: u64,
+    pub cols: u64,
+    w: ears.linear.Packed,
+}
+
+/// Unpacks base-3 packed bytes (5 trits per byte) into `n` signed trits in {-1, 0, +1}.
+pub fn unpack_trits(cb: [u8], n: u64) -> Vec<i8> fails { ears.tensors.Wrong } {
+    if cb.len() * 5 < n { fail ears.tensors.Wrong { why: "tlm: truncated ternary payload" } }
+    let out = Vec.with_capacity<i8>(n)
+    let count: u64 = 0
+    for byte in cb {
+        let p = byte.to_i32()
+        for _ in 0..5 {
+            if count >= n { break }
+            out.push(((p % 3) - 1).to_i8())
+            p = p / 3
+            count += 1
+        }
+        if count >= n { break }
+    }
+    out
+}
+
+fn Ternary.from_trits(rows: u64, cols: u64, trits: [i8], scales: [f32]) -> Ternary {
+    let dense = Vec.filled<f32>(rows * cols, 0.0)
+    for r in 0..rows {
+        let sc = scales[r]
+        let roff = r * cols
+        for j in 0..cols { dense[roff + j] = trits[roff + j].to_f32() * sc }
+    }
+    Ternary { rows, cols, w: ears.linear.Packed.from_rows(dense, rows, cols) }
+}
+
+/// `x` (t x cols) -> out (t x rows) using SIMD-packed ternary weights.
+pub fn Ternary.forward(t: Ternary, x: [f32], m: u64) -> Vec<f32> {
+    let empty: [f32; 0] = []
+    t.w.times(x, m, empty)
+}
+
+/// INT4 group-quantized matrix (2 nibbles per byte, signed range [-7, +8]) for tied token embedding.
+pub struct Int4 {
+    pub rows: u64,
+    pub cols: u64,
+    dense: Vec<f32>,
+    head: ears.linear.Packed,
+}
+
+/// Unpacks 2 nibbles per byte (low nibble first, minus 7) into `n` signed int4 values.
+pub fn unpack_int4(cb: [u8], n: u64) -> Vec<i8> fails { ears.tensors.Wrong } {
+    if cb.len() * 2 < n { fail ears.tensors.Wrong { why: "tlm: truncated int4 payload" } }
+    let out = Vec.with_capacity<i8>(n)
+    let count: u64 = 0
+    for byte in cb {
+        if count < n {
+            out.push(((byte & 15).to_i32() - 7).to_i8())
+            count += 1
+        }
+        if count < n {
+            out.push(((byte >> 4).to_i32() - 7).to_i8())
+            count += 1
+        }
+    }
+    out
+}
+
+fn Int4.from_codes(rows: u64, cols: u64, group: u64, q: [i8], scales: [f32]) -> Int4 {
+    let dense = Vec.filled<f32>(rows * cols, 0.0)
+    let ng = cols / group
+    for r in 0..rows {
+        let roff = r * cols
+        let soff = r * ng
+        for gi in 0..ng {
+            let sc = scales[soff + gi]
+            let base = gi * group
+            for j in 0..group { dense[roff + base + j] = q[roff + base + j].to_f32() * sc }
+        }
+    }
+    let head = ears.linear.Packed.from_rows(dense, rows, cols)
+    Int4 { rows, cols, dense, head }
+}
+
+/// Copies dequantized row `id` into `dst` (length `cols`).
+pub fn Int4.row(w: Int4, id: u64, mut dst: [f32]) {
+    let roff = id * w.cols
+    for j in 0..w.cols { dst[j] = w.dense[roff + j] }
+}
+
+/// Tied output head: `h` (m x cols) -> logits (m x rows) via SIMD-packed weights.
+pub fn Int4.forward(w: Int4, h: [f32], m: u64) -> Vec<f32> {
+    let empty: [f32; 0] = []
+    w.head.times(h, m, empty)
+}
+
+fn read_f16s(b: [u8]) -> Vec<f32> fails { ears.tensors.Wrong } {
+    if (b.len() % 2) != 0 { fail ears.tensors.Wrong { why: "tlm: odd f16 byte length" } }
+    let n = b.len() / 2
+    let out = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        let h = b[2 * i].to_u32() | (b[2 * i + 1].to_u32() << 8)
+        out.push(ears.tensors.half(h))
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// BitNet-b1.58 Transformer LM
+// ---------------------------------------------------------------------------
+
+pub struct Cfg {
+    pub vocab: u64,
+    pub d: u64,
+    pub n_layers: u64,
+    pub n_heads: u64,
+    pub n_kv: u64,
+    pub d_ff: u64,
+    pub max_seq_len: u64,
+    pub rope_base: f32,
+}
+
+struct Block {
+    norm1: Vec<f32>,
+    q: Ternary,
+    k: Ternary,
+    v: Ternary,
+    sub_attn_norm: Vec<f32>,
+    o: Ternary,
+    norm2: Vec<f32>,
+    gate: Ternary,
+    up: Ternary,
+    sub_ffn_norm: Vec<f32>,
+    down: Ternary,
+}
+
+pub struct Tlm {
+    pub cfg: Cfg,
+    emb: Int4,
+    blocks: Vec<Block>,
+    final_norm: Vec<f32>,
+    cos: Vec<f32>,
+    sin: Vec<f32>,
+}
+
+/// RMSNorm with eps = 1e-6, matching BitNet-b1.58 / miskal TLM.
+pub fn rmsnorm6(x: [f32], w: [f32], mut dst: [f32]) {
+    let n = x.len()
+    let ss = ears.num.dot(x, x) / n.to_f32()
+    let inv = 1.0f32 / (ss + 0.000001f32).sqrt()
+    for i in 0..n { dst[i] = x[i] * inv * w[i] }
+}
+
+/// Interleaved RoPE on one head vector `v` (length `dh`), using `cos` and `sin` (length `dh / 2`).
+pub fn apply_rope(mut v: [f32], cos: [f32], sin: [f32]) {
+    let half = v.len() / 2
+    for j in 0..half {
+        let x1 = v[2 * j]
+        let x2 = v[2 * j + 1]
+        v[2 * j] = x1 * cos[j] - x2 * sin[j]
+        v[2 * j + 1] = x1 * sin[j] + x2 * cos[j]
+    }
+}
+
+/// In-place log-softmax over `x`.
+pub fn log_softmax(mut x: [f32]) {
+    if x.len() == 0 { return }
+    let m = x[0]
+    for v in x { if v > m { m = v } }
+    let sum: f64 = 0.0
+    for v in x { sum += (v - m).to_f64().exp() }
+    let lse = m + sum.ln().to_f32()
+    for i in 0..x.len() { x[i] -= lse }
+}
+
+/// Parses a `TLM1` binary buffer into `Tlm`.
+pub fn Tlm.parse(b: [u8]) -> Tlm fails { ears.tensors.Wrong } {
+    if b.len() < 8 || b[0] != 84 || b[1] != 76 || b[2] != 77 || b[3] != 49 {
+        fail ears.tensors.Wrong { why: "tlm: not a TLM1 file (expected TLM1 magic)" }
+    }
+    let hlen = ears.tensors.u32_at(b, 4).to_u64()
+    if 8 + hlen > b.len() { fail ears.tensors.Wrong { why: "tlm: truncated JSON header" } }
+    let jr = JReader { b: b[8..8 + hlen], at: 0 }
+    let root = j_obj(jr.parse_val()?, "root")?
+    let cfg_v = root.get("config") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing config" } }
+    let cm = j_obj(cfg_v, "config")?
+    let cfg = Cfg {
+        vocab: j_u64(cm, "vocab_size")?,
+        d: j_u64(cm, "d_model")?,
+        n_layers: j_u64(cm, "n_layers")?,
+        n_heads: j_u64(cm, "n_heads")?,
+        n_kv: j_u64(cm, "n_kv_heads")?,
+        d_ff: j_u64(cm, "d_ff")?,
+        max_seq_len: j_u64(cm, "max_seq_len")?,
+        rope_base: j_f32_or(cm, "rope_base", 10000.0),
+    }
+    let dh = cfg.d / cfg.n_heads
+    if cfg.n_heads == 0 || cfg.n_kv == 0 || (cfg.d % cfg.n_heads) != 0 || (cfg.n_heads % cfg.n_kv) != 0 || (dh % 2) != 0 {
+        fail ears.tensors.Wrong { why: "tlm: invalid head geometry" }
+    }
+    let payload = b[8 + hlen..]
+    let tern = Map.new<str, Ternary>()
+    let emb_list = Vec.new<Int4>()
+
+    let ts_v = root.get("tensors") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing tensors" } }
+    for tv in j_arr(ts_v, "tensors")? {
+        let tm = j_obj(tv, "tensor")?
+        let nv = tm.get("name") catch { _ => fail ears.tensors.Wrong { why: "tlm: tensor missing name" } }
+        let name = j_str(nv, "tensor.name")?
+        let fv = tm.get("fmt") catch { _ => fail ears.tensors.Wrong { why: "tlm: tensor missing fmt" } }
+        let fmt = j_str(fv, "tensor.fmt")?
+        let sv = tm.get("shape") catch { _ => fail ears.tensors.Wrong { why: "tlm: tensor missing shape" } }
+        let sh = j_arr(sv, "tensor.shape")?
+        if sh.len() < 2 { fail ears.tensors.Wrong { why: "tlm: bad tensor shape" } }
+        let rows: u64 = 0
+        if sh[0] is .Num(rn) { rows = rn.to_u64() } else { fail ears.tensors.Wrong { why: "tlm: bad shape[0]" } }
+        let cols: u64 = 1
+        for si in 1..sh.len() {
+            if sh[si] is .Num(cn) { cols *= cn.to_u64() } else { fail ears.tensors.Wrong { why: "tlm: bad shape[i]" } }
+        }
+        let n = j_u64(tm, "n")?
+        if n != rows * cols { fail ears.tensors.Wrong { why: "tlm: $name n mismatch" } }
+        let off = j_u64(tm, "off")?
+        let len = j_u64(tm, "len")?
+        let soff = j_u64(tm, "soff")?
+        let slen = j_u64(tm, "slen")?
+        if off + len > payload.len() || soff + slen > payload.len() {
+            fail ears.tensors.Wrong { why: "tlm: $name payload out of range" }
+        }
+        let scales = read_f16s(payload[soff..soff + slen])?
+        if fmt == "ternary" {
+            if scales.len() != rows { fail ears.tensors.Wrong { why: "tlm: $name bad ternary scale count" } }
+            let trits = unpack_trits(payload[off..off + len], n)?
+            tern.insert(name, Ternary.from_trits(rows, cols, trits, scales))
+        } else if fmt == "int4" {
+            let group = j_u64(tm, "group")?
+            if group == 0 || (cols % group) != 0 || scales.len() != n / group {
+                fail ears.tensors.Wrong { why: "tlm: $name bad int4 group geometry" }
+            }
+            let q = unpack_int4(payload[off..off + len], n)?
+            if name == "tok_emb.weight" {
+                emb_list.push(Int4.from_codes(rows, cols, group, q, scales))
+            }
+        } else {
+            fail ears.tensors.Wrong { why: "tlm: unsupported tensor fmt $fmt" }
+        }
+    }
+    if emb_list.len() != 1 { fail ears.tensors.Wrong { why: "tlm: missing tok_emb.weight" } }
+    let emb = emb_list[0].clone()
+    if emb.rows != cfg.vocab + 1 || emb.cols != cfg.d {
+        fail ears.tensors.Wrong { why: "tlm: tok_emb.weight shape mismatch" }
+    }
+
+    let nm_v = root.get("norms") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing norms" } }
+    let nm = j_obj(nm_v, "norms")?
+    let noff = j_u64(nm, "off")?
+    let nlen = j_u64(nm, "len")?
+    if noff + nlen > payload.len() { fail ears.tensors.Wrong { why: "tlm: norms out of range" } }
+    let raw_norms = read_f16s(payload[noff..noff + nlen])?
+    let nnames_v = nm.get("names") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing norms.names" } }
+    let nshapes_v = nm.get("shapes") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing norms.shapes" } }
+    let nnames = j_arr(nnames_v, "norms.names")?
+    let nshapes = j_arr(nshapes_v, "norms.shapes")?
+    let norms = Map.new<str, Vec<f32>>()
+    let pos: u64 = 0
+    for i in 0..nnames.len() {
+        let name = j_str(nnames[i], "norms.names[i]")?
+        let sh = j_arr(nshapes[i], "norms.shapes[i]")?
+        let k: u64 = 1
+        for sv in sh {
+            if sv is .Num(kn) { k *= kn.to_u64() } else { fail ears.tensors.Wrong { why: "tlm: bad norm shape" } }
+        }
+        if pos + k > raw_norms.len() { fail ears.tensors.Wrong { why: "tlm: norms truncated" } }
+        norms.insert(name, raw_norms[pos..pos + k].to_vec())
+        pos += k
+    }
+
+    let blocks = Vec.with_capacity<Block>(cfg.n_layers)
+    for i in 0..cfg.n_layers {
+        let p = "blocks.$i"
+        let norm1 = norms.get("$p.norm1.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.norm1" } }
+        let sub_attn_norm = norms.get("$p.sub_attn_norm.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.sub_attn_norm" } }
+        let norm2 = norms.get("$p.norm2.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.norm2" } }
+        let sub_ffn_norm = norms.get("$p.sub_ffn_norm.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.sub_ffn_norm" } }
+        let q = tern.get("$p.q_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.q_proj" } }
+        let k = tern.get("$p.k_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.k_proj" } }
+        let v = tern.get("$p.v_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.v_proj" } }
+        let o = tern.get("$p.o_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.o_proj" } }
+        let gate = tern.get("$p.gate_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.gate_proj" } }
+        let up = tern.get("$p.up_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.up_proj" } }
+        let down = tern.get("$p.down_proj.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing $p.down_proj" } }
+        blocks.push(Block { norm1, q, k, v, sub_attn_norm, o, norm2, gate, up, sub_ffn_norm, down })
+    }
+    let final_norm = norms.get("final_norm.weight") catch { _ => fail ears.tensors.Wrong { why: "tlm: missing final_norm" } }
+
+    let half = dh / 2
+    let ms = cfg.max_seq_len
+    let cos = Vec.filled<f32>(ms * half, 0.0)
+    let sin = Vec.filled<f32>(ms * half, 0.0)
+    let ln_base = cfg.rope_base.to_f64().ln()
+    for i in 0..half {
+        let inv = (-(2 * i).to_f64() * ln_base / dh.to_f64()).exp()
+        for p in 0..ms {
+            let f = p.to_f64() * inv
+            cos[p * half + i] = f.cos().to_f32()
+            sin[p * half + i] = f.sin().to_f32()
+        }
+    }
+    Tlm { cfg, emb, blocks, final_norm, cos, sin }
+}
+
+/// Loads a `TLM1` or `TLM1.gz` file from disk.
+pub fn Tlm.open(path: str) -> Tlm needs { std.sys.Fs } fails { ears.tensors.Wrong } {
+    let b = ears.voice.read(path)?
+    Tlm.parse(b)?
+}
+
+/// Scores a token sequence `ids` by computing sum_i log P(ids[i] | BOS, ids[0..i]).
+pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 {
+    if ids.len() == 0 { return 0.0 }
+    let c = tlm.cfg
+    let n_eval = if ids.len() + 1 > c.max_seq_len { c.max_seq_len - 1 } else { ids.len() }
+    let t = n_eval + 1
+    let d = c.d
+    let nh = c.n_heads
+    let nkv = c.n_kv
+    let dh = d / nh
+    let kvd = nkv * dh
+    let half = dh / 2
+    let rep = nh / nkv
+    let scale = 1.0f32 / dh.to_f32().sqrt()
+
+    // Embed [BOS (= vocab), ids[0..n_eval]]
+    let x = Vec.filled<f32>(t * d, 0.0)
+    tlm.emb.row(c.vocab, mut x[0..d])
+    for i in 0..n_eval {
+        let tok = if ids[i] <= c.vocab { ids[i] } else { 0 }
+        tlm.emb.row(tok, mut x[(i + 1) * d..(i + 2) * d])
+    }
+
+    let h = Vec.filled<f32>(t * d, 0.0)
+    let y = Vec.filled<f32>(t * d, 0.0)
+    let sc = Vec.filled<f32>(t, 0.0)
+
+    for b in tlm.blocks {
+        for i in 0..t { rmsnorm6(x[i * d..(i + 1) * d], b.norm1, mut h[i * d..(i + 1) * d]) }
+        let q = b.q.forward(h, t)
+        let k = b.k.forward(h, t)
+        let v = b.v.forward(h, t)
+        for i in 0..t {
+            let cs = tlm.cos[i * half..(i + 1) * half]
+            let sn = tlm.sin[i * half..(i + 1) * half]
+            for hh in 0..nh { apply_rope(mut q[i * d + hh * dh..i * d + (hh + 1) * dh], cs, sn) }
+            for hh in 0..nkv { apply_rope(mut k[i * kvd + hh * dh..i * kvd + (hh + 1) * dh], cs, sn) }
+        }
+        // Causal GQA attention
+        for i in 0..t {
+            let nj = i + 1
+            for hh in 0..nh {
+                let kh = hh / rep
+                let qoff = i * d + hh * dh
+                let m: f32 = -1000000000.0
+                for j in 0..nj {
+                    let koff = j * kvd + kh * dh
+                    let s = ears.num.dot(q[qoff..qoff + dh], k[koff..koff + dh]) * scale
+                    sc[j] = s
+                    if s > m { m = s }
+                }
+                let den: f64 = 0.0
+                for j in 0..nj {
+                    let e = (sc[j] - m).to_f64().exp()
+                    sc[j] = e.to_f32()
+                    den += e
+                }
+                let inv_den = (1.0 / den).to_f32()
+                let yoff = i * d + hh * dh
+                for z in 0..dh { y[yoff + z] = 0.0 }
+                for j in 0..nj {
+                    let w = sc[j] * inv_den
+                    let voff = j * kvd + kh * dh
+                    for z in 0..dh { y[yoff + z] += w * v[voff + z] }
+                }
+            }
+            rmsnorm6(y[i * d..(i + 1) * d], b.sub_attn_norm, mut h[i * d..(i + 1) * d])
+        }
+        let o = b.o.forward(h, t)
+        for i in 0..t * d { x[i] += o[i] }
+
+        for i in 0..t { rmsnorm6(x[i * d..(i + 1) * d], b.norm2, mut h[i * d..(i + 1) * d]) }
+        let g = b.gate.forward(h, t)
+        let u = b.up.forward(h, t)
+        let dff = c.d_ff
+        for i in 0..t * dff {
+            let r = if g[i] > 0.0 { g[i] } else { 0.0 }
+            g[i] = r * r * u[i]
+        }
+        for i in 0..t { rmsnorm6(g[i * dff..(i + 1) * dff], b.sub_ffn_norm, mut u[i * dff..(i + 1) * dff]) }
+        let dn = b.down.forward(u, t)
+        for i in 0..t * d { x[i] += dn[i] }
+    }
+
+    // Score only positions 0..n_eval (predicting ids[0..n_eval])
+    for i in 0..n_eval { rmsnorm6(x[i * d..(i + 1) * d], tlm.final_norm, mut h[i * d..(i + 1) * d]) }
+    let logits = tlm.emb.forward(h[0..n_eval * d], n_eval)
+    let v1 = c.vocab + 1
+    let total: f32 = 0.0
+    for i in 0..n_eval {
+        log_softmax(mut logits[i * v1..(i + 1) * v1])
+        let tok = if ids[i] <= c.vocab { ids[i] } else { 0 }
+        total += logits[i * v1 + tok]
+    }
+    total
+}
+
+/// Scores plain text `text` using SentencePiece tokenizer `spm`, returning `(log_prob_sum, token_count)`.
+pub fn Tlm.score_text_len(tlm: Tlm, text: str, spm: Spm) -> (f32, u64) {
+    let ids = spm.encode(text)
+    (tlm.score_ids(ids), ids.len())
+}
+
+/// Scores plain text `text` using SentencePiece tokenizer `spm`.
+pub fn Tlm.score_text(tlm: Tlm, text: str, spm: Spm) -> f32 {
+    let (s, _) = tlm.score_text_len(text, spm)
+    s
+}
+
+fn split_norm_words(s: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for raw in s.split(" ") {
+        let w = ears.text.norm(raw)
+        if w.len() > 0 { out.push(w) }
+    }
+    out
+}
+
+/// Picks the best candidate transcript from `cands`:
+/// keeps a strict majority when offset passes agree, and breaks non-majority
+/// disagreements using Minimum Bayes Risk word distance plus ternary LM log-probability (`weight`).
+pub fn Tlm.pick(tlm: Tlm, cands: [str], spm: Spm, weight: f32) -> str {
+    if cands.len() == 0 { return "" }
+    if cands.len() == 1 || ears.voice.agree(cands) { return cands[0].clone() }
+    let norms = Vec.with_capacity<str>(cands.len())
+    let ws = Vec.with_capacity<Vec<str>>(cands.len())
+    for c in cands {
+        let nw = split_norm_words(c)
+        norms.push(std.text.join(nw, " "))
+        ws.push(nw)
+    }
+    for i in 0..cands.len() {
+        let votes: u64 = 0
+        for j in 0..cands.len() {
+            if norms[i] == norms[j] { votes += 1 }
+        }
+        if votes * 2 > cands.len() { return cands[i].clone() }
+    }
+    let cache = Map.new<str, f32>()
+    let best_idx: u64 = 0
+    let best_score: f32 = -1000000000.0
+    let n_f = cands.len().to_f32()
+    for i in 0..cands.len() {
+        let dist: u64 = 0
+        for j in 0..cands.len() {
+            if i != j { dist += ears.voice.word_distance(ws[i], ws[j]) }
+        }
+        let avg_lp: f32 = cache.get(norms[i]) catch { _ => {
+            let (s, ntok) = tlm.score_text_len(norms[i], spm)
+            let a = if ntok > 0 { s / ntok.to_f32() } else { -10.0 }
+            cache.insert(norms[i].clone(), a)
+            a
+        } }
+        let total = -dist.to_f32() / n_f + weight * avg_lp
+        if total > best_score {
+            best_score = total
+            best_idx = i
+        }
+    }
+    cands[best_idx].clone()
+}
