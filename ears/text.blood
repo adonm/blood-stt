@@ -36,10 +36,15 @@ pub fn any(s: str, f: u32 -> bool) -> bool {
 fn among(s: str, c: u32) -> bool { any(s, { x => x == c }) }
 
 /// Words out of pieces: "▁" starts one. `t0`: when frame 0 was (seconds).
-pub fn words(pieces: [str], tokens: [ears.model.Token], t0: f64) -> Vec<Word> {
+pub fn words(pieces: [str], tokens: [ears.model.Token], t0: f64) -> Vec<Word> { spelled(pieces, tokens, t0, END) }
+
+/// The same for a model whose every piece is text: `END` is TinyASR's alone, elsewhere its number is a piece like another ("er").
+pub fn all_words(pieces: [str], tokens: [ears.model.Token], t0: f64) -> Vec<Word> { spelled(pieces, tokens, t0, std.u32.MAX) }
+
+fn spelled(pieces: [str], tokens: [ears.model.Token], t0: f64, silent: u32) -> Vec<Word> {
     let out = Vec.new<Word>()
     for k in tokens {
-        if k.id == END { continue }
+        if k.id == silent { continue }
         let p = if k.id.to_u64() < pieces.len() { pieces[k.id].clone() } else { "" }
         let t = t0 + k.frame.to_f64() * 0.04
         let n = out.len()

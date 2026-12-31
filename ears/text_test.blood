@@ -51,3 +51,15 @@ test "Khmer syllables and Chinese characters" {
     assert one("មកដល់", .Khmer) == "មក|ដល់"
     assert one("我用iPhone 6s。", .Char) == "我|用|iPhone |6s。"
 }
+
+test "piece 12 is only silent in TinyASR's files" {
+    let pieces: Vec<str> = []
+    for _ in 0..14 { pieces.push("") }
+    pieces[3] = "▁pe"
+    pieces[12] = "er"
+    pieces[13] = "ing"
+    let said: Vec<ears.model.Token> = []
+    for id in [3u32, 12, 13] { said.push(ears.model.Token { id, frame: 0, logp: 0.0 }) }
+    assert ears.text.words(pieces, said, 0.0)[0].w == "peing"
+    assert ears.text.all_words(pieces, said, 0.0)[0].w == "peering"
+}

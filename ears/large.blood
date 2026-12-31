@@ -172,7 +172,7 @@ fn timed(m: ears.fast.Fast, x: [f32], a: u64, b: u64, last: u64) -> Vec<ears.tex
     let heard = m.hear(sound)
     for i in 0..heard.len() { heard[i].frame = std.num.max(a + heard[i].frame * 2, HUSH) - HUSH }
     let out: Vec<ears.text.Word> = []
-    for w in ears.text.words(m.pieces, heard, 0.0) {
+    for w in ears.text.all_words(m.pieces, heard, 0.0) {
         if w.t * 25.0 + 0.5 < b.to_f64() || b >= last { out.push(w.clone()) }
     }
     out
