@@ -61,10 +61,16 @@ test "Spm.parse decodes and encodes simple protobuf vocab" {
     buf.push(0x0au8); buf.push(p1.len().to_u8()); for b in p1 { buf.push(b) }
     buf.push(0x0au8); buf.push(p2.len().to_u8()); for b in p2 { buf.push(b) }
     let spm = ears.tlm.Spm.parse(buf)?
-    assert spm.pieces.len() == 3
+    assert spm.pieces.len() == 3 && !spm.has_upper
     let ids = spm.encode("hi there")
     assert ids.len() == 2 && ids[0] == 1 && ids[1] == 2
     assert spm.decode(ids) == "hi there"
+
+    // Cased piece "Hi" sets has_upper = true
+    let p_up = [0x0au8, 2u8, 72u8, 105u8, 0x15u8, 0x00u8, 0x00u8, 0x80u8, 0xbfu8]
+    buf.push(0x0au8); buf.push(p_up.len().to_u8()); for b in p_up { buf.push(b) }
+    let spm_cased = ears.tlm.Spm.parse(buf)?
+    assert spm_cased.has_upper
 }
 
 fn push_u32_le(mut dst: Vec<u8>, v: u32) {
