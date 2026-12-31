@@ -19,6 +19,16 @@ fn is_large(path: str) -> bool { path.ends_with(".gguf") || path.ends_with(".bin
 /// Can it hear this language? The larger models are given it as it is: most do without.
 pub fn Model.knows(m: Model, code: str) -> bool { m.large.len() > 0 || ears.voice.language_of(m.tiny[0], code) is .Some(_) }
 
+/// Sets the CTC prefix beam width (ignored for non-CTC models).
+pub fn Model.set_beam(mut m: Model, beam: u64) {
+    if m.large.len() > 0 { m.large[0].set_beam(beam) }
+}
+
+/// Attaches a ternary language model for CTC beam rescoring (ignored for non-CTC models).
+pub fn Model.set_lm(mut m: Model, lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32, bonus: f32) {
+    if m.large.len() > 0 { m.large[0].set_lm(lm, spm, weight, bonus) }
+}
+
 /// What is said in `x` (16 kHz), all at once. `code`: its language ("fr"), or "" when a larger model may find it.
 pub fn Model.words(mut m: Model, x: [f32], code: str) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
     let l = m.told(code)?
@@ -49,6 +59,13 @@ pub fn Model.voted(mut m: Model, x: [f32], code: str, offsets: [u64]) -> str nee
     let said = std.tasks.par_map_dynamic(offsets[..half], 1) { n => m.once(ears.voice.pad_front(x, n), l) }
     if !ears.voice.agree(said) { said.append_move(std.tasks.par_map_dynamic(offsets[half..], 1) { n => m.once(ears.voice.pad_front(x, n), l) }) }
     ears.voice.consensus(said)
+}
+
+/// Same as `voted`, breaking disagreements with a ternary language model `lm` and SentencePiece `spm`.
+pub fn Model.voted_lm(mut m: Model, x: [f32], code: str, offsets: [u64], lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32) -> str needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let l = m.told(code)?
+    let said = std.tasks.par_map_dynamic(offsets, 1) { n => m.once(ears.voice.pad_front(x, n), l) }
+    lm.pick(said, spm, weight)
 }
 
 /// What one person says before another goes on. `from`, `to`: seconds. `who`: 1 for the first who spoke.

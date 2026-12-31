@@ -1,0 +1,222 @@
+namespace ears.tlm_test
+
+test "unpack_trits decodes base-3 5-per-byte packing" {
+    // trits [-1, 0, +1, -1, +1] -> digits [0, 1, 2, 0, 2] -> 0 + 1*3 + 2*9 + 0*27 + 2*81 = 183
+    let trits = ears.tlm.unpack_trits([183u8], 5) catch { _ => Vec.new<i8>() }
+    assert trits.len() == 5
+    assert trits[0] == -1i8 && trits[1] == 0i8 && trits[2] == 1i8 && trits[3] == -1i8 && trits[4] == 1i8
+}
+
+test "unpack_int4 decodes low and high nibbles minus 7" {
+    // low = 10 -> +3, high = 2 -> -5; byte = (2 << 4) | 10 = 42
+    let q = ears.tlm.unpack_int4([42u8], 2) catch { _ => Vec.new<i8>() }
+    assert q.len() == 2
+    assert q[0] == 3i8 && q[1] == -5i8
+}
+
+test "rmsnorm6 matches eps 1e-6 RMS normalization" {
+    let x = [3.0f32, 4.0f32]
+    let w = [1.0f32, 2.0f32]
+    let dst = [0.0f32, 0.0f32]
+    ears.tlm.rmsnorm6(x, w, mut dst)
+    // mean(x^2) = 12.5, sqrt(12.5 + 1e-6) = 3.535534
+    assert (dst[0] - 0.848528f32).abs() < 0.0001f32
+    assert (dst[1] - 2.262742f32).abs() < 0.0001f32
+}
+
+test "apply_rope rotates interleaved pairs" {
+    let v = [1.0f32, 0.0f32, 0.0f32, 1.0f32]
+    let cos = [0.0f32, 1.0f32]
+    let sin = [1.0f32, 0.0f32]
+    ears.tlm.apply_rope(mut v, cos, sin)
+    assert (v[0] - 0.0f32).abs() < 0.0001f32
+    assert (v[1] - 1.0f32).abs() < 0.0001f32
+    assert (v[2] - 0.0f32).abs() < 0.0001f32
+    assert (v[3] - 1.0f32).abs() < 0.0001f32
+}
+
+test "log_softmax sums to 1 in probability space" {
+    let x = [1.0f32, 2.0f32, 3.0f32]
+    ears.tlm.log_softmax(mut x)
+    let p = x[0].to_f64().exp() + x[1].to_f64().exp() + x[2].to_f64().exp()
+    assert (p - 1.0).abs() < 0.0001
+    assert x[2] > x[1] && x[1] > x[0]
+}
+
+test "Tlm.parse rejects invalid magic" {
+    let bad = ears.tlm.Tlm.parse([0u8, 1u8, 2u8, 3u8, 0u8, 0u8, 0u8, 0u8]) catch { _ => return }
+    assert bad.cfg.d == 999999
+}
+
+test "Spm.parse decodes and encodes simple protobuf vocab" {
+    // Piece 0: <unk> (type=2), Piece 1: ▁hi (score=-1.0), Piece 2: ▁there (score=-2.0)
+    // Protobuf SentencePiece: field 1 (string, tag 0x0a), field 2 (float32, tag 0x15), field 3 (varint, tag 0x18)
+    let p0 = [0x0au8, 5u8, 60u8, 117u8, 110u8, 107u8, 62u8, 0x18u8, 2u8]
+    // ▁hi = 0xe2 0x96 0x81 0x68 0x69, score = -1.0f32 (0xbf800000 LE: 00 00 80 bf)
+    let p1 = [0x0au8, 5u8, 0xe2u8, 0x96u8, 0x81u8, 0x68u8, 0x69u8, 0x15u8, 0x00u8, 0x00u8, 0x80u8, 0xbfu8]
+    // ▁there = 0xe2 0x96 0x81 t h e r e, score = -2.0f32 (0xc0000000 LE: 00 00 00 c0)
+    let p2 = [0x0au8, 8u8, 0xe2u8, 0x96u8, 0x81u8, 116u8, 104u8, 101u8, 114u8, 101u8, 0x15u8, 0x00u8, 0x00u8, 0x00u8, 0xc0u8]
+    let buf = Vec.new<u8>()
+    buf.push(0x0au8); buf.push(p0.len().to_u8()); for b in p0 { buf.push(b) }
+    buf.push(0x0au8); buf.push(p1.len().to_u8()); for b in p1 { buf.push(b) }
+    buf.push(0x0au8); buf.push(p2.len().to_u8()); for b in p2 { buf.push(b) }
+    let spm = ears.tlm.Spm.parse(buf)?
+    assert spm.pieces.len() == 3 && !spm.has_upper
+    let ids = spm.encode("hi there")
+    assert ids.len() == 2 && ids[0] == 1 && ids[1] == 2
+    assert spm.decode(ids) == "hi there"
+
+    // Cased piece "Hi" sets has_upper = true
+    let p_up = [0x0au8, 2u8, 72u8, 105u8, 0x15u8, 0x00u8, 0x00u8, 0x80u8, 0xbfu8]
+    buf.push(0x0au8); buf.push(p_up.len().to_u8()); for b in p_up { buf.push(b) }
+    let spm_cased = ears.tlm.Spm.parse(buf)?
+    assert spm_cased.has_upper
+}
+
+fn push_u32_le(mut dst: Vec<u8>, v: u32) {
+    dst.push((v & 0xff).to_u8())
+    dst.push(((v >> 8) & 0xff).to_u8())
+    dst.push(((v >> 16) & 0xff).to_u8())
+    dst.push(((v >> 24) & 0xff).to_u8())
+}
+
+fn push_f16_one(mut dst: Vec<u8>, count: u64) {
+    // IEEE 754 float16 1.0 = 0x3c00 -> LE bytes [0x00, 0x3c]
+    for _ in 0..count {
+        dst.push(0x00u8)
+        dst.push(0x3cu8)
+    }
+}
+
+test "Tlm.parse and score_ids work on a complete synthetic TLM1 model" {
+    // Minimal 1-layer model: vocab=4, d=4, n_heads=2, n_kv=1, d_ff=8, group=4, max_seq_len=8
+    // tok_emb: [5, 4] int4 (20 vals -> 10 bytes, 5 f16 scales -> 10 bytes)
+    // q_proj, o_proj: [4, 4] ternary (16 vals -> 4 bytes, 4 f16 scales -> 8 bytes)
+    // k_proj, v_proj: [2, 4] ternary (8 vals -> 2 bytes, 2 f16 scales -> 4 bytes)
+    // gate_proj, up_proj: [8, 4] ternary (32 vals -> 7 bytes, 8 f16 scales -> 16 bytes)
+    // down_proj: [4, 8] ternary (32 vals -> 7 bytes, 4 f16 scales -> 8 bytes)
+    // norms: norm1(4), sub_attn_norm(4), norm2(4), sub_ffn_norm(8), final_norm(4) = 24 f16 -> 48 bytes
+    let payload = Vec.new<u8>()
+    // emb codes (10 bytes: 0x77 = nibble 7 -> 0) + emb scales (10 bytes)
+    for _ in 0..10 { payload.push(0x77u8) }
+    push_f16_one(mut payload, 5)
+    // q (off=20, len=4, soff=24, slen=8)
+    for _ in 0..4 { payload.push(121u8) }
+    push_f16_one(mut payload, 4)
+    // k (off=32, len=2, soff=34, slen=4)
+    for _ in 0..2 { payload.push(121u8) }
+    push_f16_one(mut payload, 2)
+    // v (off=38, len=2, soff=40, slen=4)
+    for _ in 0..2 { payload.push(121u8) }
+    push_f16_one(mut payload, 2)
+    // o (off=44, len=4, soff=48, slen=8)
+    for _ in 0..4 { payload.push(121u8) }
+    push_f16_one(mut payload, 4)
+    // gate (off=56, len=7, soff=63, slen=16)
+    for _ in 0..7 { payload.push(121u8) }
+    push_f16_one(mut payload, 8)
+    // up (off=79, len=7, soff=86, slen=16)
+    for _ in 0..7 { payload.push(121u8) }
+    push_f16_one(mut payload, 8)
+    // down (off=102, len=7, soff=109, slen=8)
+    for _ in 0..7 { payload.push(121u8) }
+    push_f16_one(mut payload, 4)
+    // norms (off=117, len=48)
+    push_f16_one(mut payload, 24)
+
+    let hdr = "{\"v\":1,\"config\":{\"vocab_size\":4,\"d_model\":4,\"n_layers\":1,\"n_heads\":2,\"n_kv_heads\":1,\"d_ff\":8,\"max_seq_len\":8,\"rope_base\":10000.0},\"tensors\":["
+    hdr.push("{\"name\":\"tok_emb.weight\",\"fmt\":\"int4\",\"shape\":[5,4],\"group\":4,\"n\":20,\"off\":0,\"len\":10,\"soff\":10,\"slen\":10},")
+    hdr.push("{\"name\":\"blocks.0.q_proj.weight\",\"fmt\":\"ternary\",\"shape\":[4,4],\"n\":16,\"off\":20,\"len\":4,\"soff\":24,\"slen\":8},")
+    hdr.push("{\"name\":\"blocks.0.k_proj.weight\",\"fmt\":\"ternary\",\"shape\":[2,4],\"n\":8,\"off\":32,\"len\":2,\"soff\":34,\"slen\":4},")
+    hdr.push("{\"name\":\"blocks.0.v_proj.weight\",\"fmt\":\"ternary\",\"shape\":[2,4],\"n\":8,\"off\":38,\"len\":2,\"soff\":40,\"slen\":4},")
+    hdr.push("{\"name\":\"blocks.0.o_proj.weight\",\"fmt\":\"ternary\",\"shape\":[4,4],\"n\":16,\"off\":44,\"len\":4,\"soff\":48,\"slen\":8},")
+    hdr.push("{\"name\":\"blocks.0.gate_proj.weight\",\"fmt\":\"ternary\",\"shape\":[8,4],\"n\":32,\"off\":56,\"len\":7,\"soff\":63,\"slen\":16},")
+    hdr.push("{\"name\":\"blocks.0.up_proj.weight\",\"fmt\":\"ternary\",\"shape\":[8,4],\"n\":32,\"off\":79,\"len\":7,\"soff\":86,\"slen\":16},")
+    hdr.push("{\"name\":\"blocks.0.down_proj.weight\",\"fmt\":\"ternary\",\"shape\":[4,8],\"n\":32,\"off\":102,\"len\":7,\"soff\":109,\"slen\":8}")
+    hdr.push("],\"norms\":{\"off\":117,\"len\":48,\"names\":[\"blocks.0.norm1.weight\",\"blocks.0.sub_attn_norm.weight\",\"blocks.0.norm2.weight\",\"blocks.0.sub_ffn_norm.weight\",\"final_norm.weight\"],\"shapes\":[[4],[4],[4],[8],[4]]}}")
+
+    let blob = Vec.new<u8>()
+    blob.push(84u8); blob.push(76u8); blob.push(77u8); blob.push(49u8)
+    push_u32_le(mut blob, hdr.len().to_u32())
+    for i in 0..hdr.len() { blob.push(hdr.byte(i)) }
+    for b in payload { blob.push(b) }
+
+    let tlm = ears.tlm.Tlm.parse(blob)?
+    assert tlm.cfg.vocab == 4 && tlm.cfg.d == 4 && tlm.cfg.n_layers == 1
+    // Zero-weight model gives uniform log(1/5) = -1.609438 per token -> -3.218876 for 2 tokens
+    let lp = tlm.score_ids([1u64, 2u64])
+    assert (lp - (-3.218876f32)).abs() < 0.001f32
+}
+
+test "zstd decompresses compressed frame with sequences" {
+    let comp: [u8; 55] = [
+        40, 181, 47, 253, 32, 88, 117, 1, 0, 68, 2, 98, 108, 111, 111, 100,
+        45, 115, 116, 116, 32, 112, 117, 114, 101, 32, 122, 115, 116, 100, 32, 116,
+        101, 115, 116, 33, 32, 49, 50, 51, 52, 53, 54, 55, 56, 57, 48, 2,
+        0, 72, 217, 200, 182, 231, 24,
+    ]
+    let dec = ears.zstd.decompress(comp)?
+    assert std.text.from_utf8_lossy(dec) == "blood-stt pure zstd test! blood-stt pure zstd test! 1234567890 blood-stt pure zstd test!"
+}
+
+test "rans decodes constriction 24-bit stream" {
+    let raw: [u8; 8] = [166, 224, 21, 17, 158, 181, 81, 0]
+    let counts: [u64; 3] = [50, 30, 20]
+    let want: [u8; 20] = [0, 1, 2, 0, 0, 2, 1, 1, 0, 2, 2, 1, 0, 1, 2, 0, 1, 0, 2, 1]
+    let got = ears.rans.decode(raw, 20, counts)?
+    assert got.len() == 20
+    for i in 0..20 { assert got[i] == want[i] }
+}
+
+test "TLM2 parses and matches TLM1 score_ids bit-for-bit" {
+    let tlm2: [u8; 671] = [
+        84, 76, 77, 50, 96, 2, 0, 0, 40, 181, 47, 253, 96, 41, 8, 181,
+        18, 0, 134, 217, 76, 25, 80, 215, 3, 252, 191, 105, 17, 0, 80, 237,
+        52, 140, 111, 102, 102, 124, 39, 103, 11, 56, 97, 49, 51, 51, 107, 70,
+        0, 69, 0, 69, 0, 248, 238, 47, 2, 241, 106, 171, 36, 183, 202, 23,
+        190, 83, 98, 93, 157, 108, 150, 170, 77, 35, 51, 105, 98, 125, 93, 206,
+        78, 9, 158, 46, 147, 169, 132, 249, 219, 65, 58, 81, 236, 146, 11, 63,
+        28, 168, 193, 121, 241, 3, 202, 194, 143, 204, 15, 207, 11, 191, 46, 99,
+        239, 147, 72, 106, 218, 14, 103, 225, 153, 123, 1, 51, 168, 119, 91, 167,
+        254, 127, 142, 95, 179, 15, 230, 12, 234, 148, 234, 207, 159, 244, 185, 203,
+        226, 235, 238, 40, 95, 85, 98, 1, 17, 208, 210, 146, 39, 5, 126, 90,
+        198, 28, 43, 44, 95, 14, 242, 80, 184, 149, 125, 244, 111, 12, 109, 170,
+        241, 99, 63, 14, 116, 53, 64, 161, 110, 34, 101, 202, 122, 70, 214, 1,
+        24, 211, 216, 94, 139, 191, 2, 97, 47, 156, 193, 144, 228, 48, 22, 238,
+        233, 203, 228, 197, 161, 128, 239, 84, 57, 244, 239, 67, 42, 68, 222, 64,
+        38, 139, 161, 166, 105, 102, 130, 247, 182, 137, 130, 105, 169, 97, 253, 65,
+        122, 154, 186, 50, 17, 229, 140, 178, 98, 45, 51, 180, 18, 67, 133, 81,
+        25, 208, 129, 10, 1, 223, 23, 5, 65, 67, 52, 248, 17, 146, 58, 179,
+        117, 135, 32, 245, 137, 40, 105, 165, 18, 6, 180, 198, 127, 248, 65, 53,
+        36, 140, 210, 184, 142, 87, 56, 149, 205, 12, 102, 148, 149, 24, 94, 8,
+        6, 42, 196, 249, 79, 235, 148, 114, 206, 224, 235, 20, 54, 116, 237, 159,
+        240, 171, 247, 58, 68, 38, 140, 59, 128, 150, 168, 129, 92, 174, 172, 36,
+        73, 178, 236, 25, 160, 70, 166, 138, 236, 130, 113, 158, 195, 56, 154, 52,
+        144, 24, 193, 50, 22, 81, 32, 161, 196, 140, 34, 41, 240, 152, 188, 122,
+        220, 45, 167, 111, 123, 51, 243, 161, 1, 33, 131, 254, 184, 237, 48, 24,
+        27, 143, 159, 124, 36, 177, 176, 45, 171, 226, 32, 226, 181, 145, 193, 189,
+        171, 65, 205, 48, 244, 105, 29, 34, 163, 211, 251, 148, 192, 176, 44, 142,
+        115, 22, 150, 154, 5, 203, 91, 38, 76, 3, 228, 45, 111, 114, 152, 140,
+        97, 159, 70, 240, 80, 135, 111, 246, 186, 207, 245, 239, 2, 155, 177, 242,
+        73, 128, 7, 95, 215, 248, 177, 79, 114, 2, 141, 226, 87, 218, 177, 209,
+        129, 180, 77, 24, 125, 63, 189, 126, 38, 233, 5, 102, 243, 246, 58, 45,
+        203, 222, 190, 50, 112, 49, 148, 130, 3, 242, 203, 135, 80, 62, 124, 23,
+        229, 232, 208, 4, 13, 206, 37, 186, 19, 31, 197, 130, 48, 237, 6, 117,
+        155, 28, 157, 114, 15, 47, 36, 80, 18, 172, 195, 207, 22, 185, 30, 193,
+        57, 132, 37, 131, 27, 112, 177, 63, 1, 193, 202, 245, 110, 8, 184, 193,
+        139, 22, 113, 201, 246, 152, 65, 25, 94, 17, 122, 218, 51, 125, 204, 163,
+        189, 158, 131, 35, 91, 246, 228, 121, 106, 61, 30, 149, 209, 0, 159, 133,
+        100, 112, 245, 105, 131, 24, 28, 33, 31, 72, 244, 244, 0, 133, 1, 13,
+        252, 202, 198, 153, 254, 59, 38, 72, 105, 118, 166, 0, 210, 187, 167, 128,
+        1, 245, 24, 216, 215, 157, 97, 21, 248, 64, 187, 7, 27, 0, 0, 0,
+        228, 155, 222, 0, 78, 236, 196, 0, 78, 236, 196, 0, 228, 155, 222, 0,
+        38, 202, 235, 0, 38, 202, 235, 0, 38, 202, 235, 0, 40, 181, 47, 253,
+        32, 122, 85, 0, 0, 24, 0, 60, 0, 1, 0, 180, 212, 13, 1,
+    ]
+    let tlm1 = ears.tlm.tlm2_to_tlm1(tlm2)?
+    assert tlm1.len() == 1381
+    let m1 = ears.tlm.Tlm.parse(tlm1)?
+    let m2 = ears.tlm.Tlm.parse(tlm2)?
+    assert m1.score_ids([1u64, 2u64]) == m2.score_ids([1u64, 2u64])
+    assert (m2.score_ids([1u64, 2u64]) - (-3.218876f32)).abs() < 0.001f32
+}

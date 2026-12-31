@@ -20,3 +20,25 @@ test "ctc_greedy removes blanks and collapses repeats" {
     assert toks[2].id == 1u32 && toks[2].frame == 4u64
     assert toks[3].id == 2u32 && toks[3].frame == 6u64
 }
+
+test "ctc_beam merges equivalent alignments over greedy" {
+    // 2 frames, vocab = [0, 1], blank = 2 (stride 3)
+    // Frame 0: P(0) = 0.45, P(1) = 0.10, P(blank) = 0.45 -> logits [0.0, -1.5, 0.0]
+    // Frame 1: P(0) = 0.45, P(1) = 0.10, P(blank) = 0.45 -> logits [0.0, -1.5, 0.0]
+    // Prefix [0] sums 3 paths: (0,0) + (0,blank) + (blank,0) = 0.45^2 * 3 = 0.6075
+    // Prefix [] has only 1 path: (blank,blank) = 0.2025
+    // Greedy breaks tie or picks (blank,blank) if blank slightly higher: set blank=0.05 > tok0=0.0
+    // With logits [0.0, -5.0, 0.05]: greedy emits [] (blank, blank), while ctc_beam emits [0] (sum of 3 paths > 1 blank path)!
+    let logits: Vec<f32> = [
+        0.0, -5.0, 0.05,
+        0.0, -5.0, 0.05,
+    ]
+    let greedy = ears.fast.ctc_greedy(logits, 2, 2)
+    assert greedy.len() == 0
+    let beam = ears.fast.ctc_beam(logits, 2, 2, 4)
+    assert beam.len() == 1 && beam[0].id == 0u32
+
+    let hyps = ears.fast.ctc_beam_top(logits, 2, 2, 4)
+    assert hyps.len() >= 2
+    assert hyps[0].score >= hyps[1].score
+}
