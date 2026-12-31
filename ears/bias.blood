@@ -1,0 +1,160 @@
+//! Words to favour (names, terms) as a recognizer picks its pieces of words.
+//!
+//! A phrase is followed by its letters, not by one way to cut it into pieces: a recognizer is free to write
+//! "Fauchelevent" as "F", "au", "che"... or as "Fa", "uch"..., with or without the capital.
+//!
+//! When `phrases` is empty, `Bias.is_empty()` is true and callers skip biasing completely
+//! with zero per-step overhead.
+namespace ears.bias
+
+/// Default logit boost for the pieces that may start a phrase. Many pieces may, and most of the time nobody
+/// says it: 1.5 put words nobody said into speech that is hard to make out.
+pub const DEFAULT_INIT_BOOST: f32 = 0.5
+/// Default logit boost for the pieces that may go on with it.
+pub const DEFAULT_CONT_BOOST: f32 = 3.5
+
+/// A piece of words that may come next in a phrase, and how many bytes of it this writes.
+@derive(Copy)
+struct Next { id: u64, len: u64 }
+
+struct Phrase {
+    /// By how many bytes are written already: what may follow. Empty where no piece ends.
+    next: Vec<Vec<Next>>,
+}
+
+/// Compiled phrases reusable across utterances.
+pub struct Bias {
+    phrases: Vec<Phrase>,
+    pub init_boost: f32,
+    pub cont_boost: f32,
+}
+
+/// Per-utterance prefix tracking state: how many bytes of each phrase are written.
+pub struct State {
+    pos: Vec<u64>,
+}
+
+fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+/// `phrase` in small letters as SentencePiece writes it: U+2581 (`▁`) before each word.
+fn spelled(phrase: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(phrase.len() + 12)
+    let space = true
+    let low = ascii_lower(phrase)
+    for i in 0..low.len() {
+        let ch = low.byte(i)
+        if ch == ' ' || ch == '\t' || ch == '\n' { space = true; continue }
+        if space { out.push_byte(0xE2); out.push_byte(0x96); out.push_byte(0x81) }
+        space = false
+        out.push_byte(ch)
+    }
+    out.to_str() catch { _ => "" }
+}
+
+/// Builds a `Bias` matcher from `phrases` against vocabulary `pieces` with default weights.
+pub fn Bias.new(pieces: [str], phrases: [str]) -> Bias {
+    Bias.with_weights(pieces, phrases, DEFAULT_INIT_BOOST, DEFAULT_CONT_BOOST)
+}
+
+/// Builds a `Bias` matcher with custom initial and continuation logit boosts.
+pub fn Bias.with_weights(pieces: [str], phrases: [str], init_boost: f32, cont_boost: f32) -> Bias {
+    let texts: Vec<str> = []
+    // the pieces are looked at once for all the phrases, by their first bytes and lengths
+    for p in phrases {
+        let t = spelled(p)
+        // a lone letter would favour too much
+        if t.len() < 5 { continue }
+        let known = false
+        for o in texts { if o == t { known = true } }
+        if !known { texts.push(t) }
+    }
+    let out: Vec<Phrase> = []
+    if texts.len() == 0 { return Bias { phrases: out, init_boost, cont_boost } }
+    let longest: u64 = 0
+    let ids = Map.new<str, Vec<u64>>()
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        if p.is_empty() || p == "▁" || p.starts_with("<") { continue }
+        let low = ascii_lower(p)
+        if low.len() > longest { longest = low.len() }
+        let same = ids.get(low) catch { _ => Vec.new<u64>() }
+        same.push(i)
+        ids.insert(low, same)
+    }
+    for t in texts {
+        let n = t.len()
+        let next = Vec.with_capacity<Vec<Next>>(n)
+        // only where a piece can end after others from the start
+        let reached = Vec.filled<bool>(n + 1, false)
+        reached[0] = true
+        for a in 0..n {
+            let here: Vec<Next> = []
+            if reached[a] {
+                for b in a + 1..std.num.min(n, a + longest) + 1 {
+                    // never within a letter of several bytes
+                    if b < n && t.byte(b) >= 0x80 && t.byte(b) < 0xC0 { continue }
+                    let same = ids.get(t[a..b]) catch { _ => continue }
+                    for id in same { here.push(Next { id, len: b - a }) }
+                    reached[b] = true
+                }
+            }
+            next.push(here)
+        }
+        // what the pieces cannot write to the end is left out
+        if reached[n] { out.push(Phrase { next }) }
+    }
+    Bias { phrases: out, init_boost, cont_boost }
+}
+
+/// Returns true when no phrase can be followed.
+pub fn Bias.is_empty(b: Bias) -> bool { b.phrases.is_empty() }
+
+/// Allocates fresh per-utterance prefix tracking state.
+pub fn Bias.state(b: Bias) -> State {
+    State { pos: Vec.filled<u64>(b.phrases.len(), 0) }
+}
+
+/// Picks the argmax token over `logits`, applying active boosts without boosting `blank`.
+pub fn Bias.pick(b: Bias, state: State, logits: [f32], blank: Option<u64>) -> u64 {
+    if logits.is_empty() { return 0 }
+    let none = if blank is .Some(x) { x } else { std.u64.MAX }
+    let best_id = ears.fast.best_of(logits)
+    let best = logits[best_id]
+    for i in 0..b.phrases.len() {
+        let next = b.phrases[i].next
+        let at = state.pos[i]
+        if at > 0 {
+            for x in next[at] {
+                if x.id < logits.len() && x.id != none && logits[x.id] + b.cont_boost > best {
+                    best = logits[x.id] + b.cont_boost
+                    best_id = x.id
+                }
+            }
+        }
+        for x in next[0] {
+            if x.id < logits.len() && x.id != none && logits[x.id] + b.init_boost > best {
+                best = logits[x.id] + b.init_boost
+                best_id = x.id
+            }
+        }
+    }
+    best_id
+}
+
+/// How many bytes of a phrase are written once `tok` follows its first `at`; 0 when it does not go on, or ends.
+fn Phrase.after(p: Phrase, at: u64, tok: u64) -> u64 {
+    for x in p.next[at] { if x.id == tok { return if at + x.len < p.next.len() { at + x.len } else { 0 } } }
+    if at == 0 { 0 } else { p.after(0, tok) }
+}
+
+/// Advances prefix tracking state after a non-blank token `tok` is emitted.
+pub fn Bias.advance(b: Bias, mut state: State, tok: u64) {
+    for i in 0..b.phrases.len() { state.pos[i] = b.phrases[i].after(state.pos[i], tok) }
+}

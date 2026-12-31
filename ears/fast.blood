@@ -490,11 +490,19 @@ pub fn best_of(x: [f32]) -> u64 {
     0
 }
 
+/// Has it a CTC head, the only one a beam search goes with?
+pub fn Fast.is_ctc(m: Fast) -> bool { m.ctc.len() > 0 }
+
 /// The pieces of words said in `sound` (16 kHz), the likeliest one each time.
 pub fn Fast.hear(m: Fast, sound: [f32]) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
+    m.hear_biased(sound, [])
+}
+
+/// The same, with opt-in hotword / phrase logit biasing.
+pub fn Fast.hear_biased(m: Fast, sound: [f32], hotwords: [str]) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
     if sound.len() < HOP * DOWN { return Vec.new() }
     let (rows, t) = m.ear.hear(sound)
-    m.written(rows, t)
+    m.written_biased(rows, t, hotwords)
 }
 
 /// Greedy CTC decoding: removes blanks and collapses repeated adjacent tokens.
@@ -690,9 +698,10 @@ pub fn ctc_beam(logits: [f32], t: u64, blank: u64, beam_size: u64) -> Vec<ears.m
 /// Any CTC model can pair `ctc_beam_top` with this helper.
 pub fn ctc_rescore_beams(hyps: [BeamHyp], pieces: [str], lm: ears.tlm.Tlm, spm: ears.tlm.Spm, lm_weight: f32, lm_bonus: f32) -> Vec<ears.model.Token> {
     if hyps.len() == 0 { return Vec.new() }
-    let best_idx: u64 = 0
-    let best_score: f32 = CTC_NEG_INF
-    let cache = Map.new<str, f32>()
+    // hypotheses that read the same are scored once
+    let known = Map.new<str, u64>()
+    let texts: Vec<Vec<u64>> = []
+    let which = Vec.with_capacity<(u64, u64)>(hyps.len())
     for i in 0..hyps.len() {
         let ws = ears.text.all_words(pieces, hyps[i].tokens, 0.0)
         let score_ws = Vec.with_capacity<str>(ws.len())
@@ -701,12 +710,19 @@ pub fn ctc_rescore_beams(hyps: [BeamHyp], pieces: [str], lm: ears.tlm.Tlm, spm: 
             if s.len() > 0 { score_ws.push(s) }
         }
         let text = std.text.join(score_ws, " ")
-        let lm_lp: f32 = cache.get(text) catch { _ => {
-            let s = lm.score_text(text, spm)
-            cache.insert(text.clone(), s)
-            s
+        let k = known.get(text) catch { _ => {
+            texts.push(spm.encode(text))
+            known.insert(text, texts.len() - 1)
+            texts.len() - 1
         } }
-        let total = hyps[i].score + lm_weight * lm_lp + lm_bonus * score_ws.len().to_f32()
+        which.push((k, score_ws.len()))
+    }
+    if texts.len() == 1 { return hyps[0].tokens.clone() }
+    let lps = lm.score_many(texts)
+    let best_idx: u64 = 0
+    let best_score: f32 = CTC_NEG_INF
+    for i in 0..hyps.len() {
+        let total = hyps[i].score + lm_weight * lps[which[i].0] + lm_bonus * which[i].1.to_f32()
         if total > best_score {
             best_score = total
             best_idx = i
@@ -737,11 +753,34 @@ pub fn Fast.hear_beam_lm(m: Fast, sound: [f32], beam: u64, lm: [ears.tlm.Tlm], s
     m.written(rows, t)
 }
 
+fn ctc_greedy_biased(logits: [f32], t: u64, blank: u64, bias: ears.bias.Bias) -> Vec<ears.model.Token> {
+    if bias.is_empty() { return ctc_greedy(logits, t, blank) }
+    let out: Vec<ears.model.Token> = []
+    let stride = blank + 1
+    let prev = blank
+    let st = bias.state()
+    for i in 0..t {
+        let id = bias.pick(st, logits[i * stride..(i + 1) * stride], .Some(blank))
+        if id != blank && id != prev {
+            out.push(ears.model.Token { id: id.to_u32(), frame: i, logp: 0.0 })
+            bias.advance(mut st, id)
+        }
+        prev = id
+    }
+    out
+}
+
 /// The same, once the encoder made `t` rows of the sound.
 pub fn Fast.written(m: Fast, rows: [f32], t: u64) -> Vec<ears.model.Token> needs { std.tasks.Tasks } {
+    m.written_biased(rows, t, [])
+}
+
+/// The same, with opt-in hotword / phrase logit biasing.
+pub fn Fast.written_biased(m: Fast, rows: [f32], t: u64, hotwords: [str]) -> Vec<ears.model.Token> needs { std.tasks.Tasks } {
+    let bias = ears.bias.Bias.new(m.pieces, hotwords)
     if m.ctc.len() > 0 {
         let logits = m.ctc[0].apply(rows, t)
-        return ctc_greedy(logits, t, m.blank)
+        return ctc_greedy_biased(logits, t, m.blank, bias)
     }
     let out: Vec<ears.model.Token> = []
     let rows = m.to_joint[0].apply(rows, t)
@@ -753,6 +792,7 @@ pub fn Fast.written(m: Fast, rows: [f32], t: u64) -> Vec<ears.model.Token> needs
         h.push(Vec.filled<f32>(s.dim, 0.0))
         c.push(Vec.filled<f32>(s.dim, 0.0))
     }
+    let st = bias.state()
     let said = s.after(s.blank, mut h, mut c)
     let i: u64 = 0
     let still: u64 = 0
@@ -761,10 +801,11 @@ pub fn Fast.written(m: Fast, rows: [f32], t: u64) -> Vec<ears.model.Token> needs
         ears.num.add(mut z, said)
         relu(mut z)
         let y = s.out.apply_one(z)
-        let id = best_of(y[0..s.blank + 1])
+        let id = if bias.is_empty() { best_of(y[0..s.blank + 1]) } else { bias.pick(st, y[0..s.blank + 1], .Some(s.blank)) }
         let long = if s.long > 0 { best_of(y[s.blank + 1..]) } else { 0 }
         if id != s.blank {
             out.push(ears.model.Token { id: id.to_u32(), frame: i, logp: 0.0 })
+            if !bias.is_empty() { bias.advance(mut st, id) }
             said = s.after(id, mut h, mut c)
         } else if long == 0 { long = 1 }
         still = if long == 0 { still + 1 } else { 0 }

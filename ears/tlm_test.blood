@@ -145,6 +145,12 @@ test "Tlm.parse and score_ids work on a complete synthetic TLM1 model" {
     assert tlm.cfg.vocab == 4 && tlm.cfg.d == 4 && tlm.cfg.n_layers == 1
     // Zero-weight model gives uniform log(1/5) = -1.609438 per token -> -3.218876 for 2 tokens
     let lp = tlm.score_ids([1u64, 2u64])
+    // several at once, one of them the start of another, and one empty
+    let many = tlm.score_many([[1u64, 2].to_vec(), [1u64].to_vec(), Vec.new(), [2u64, 2, 1].to_vec(), [1u64, 2, 2].to_vec()])
+    assert (many[0] - lp).abs() < 0.0001f32 && many[2] == 0.0f32
+    assert (many[1] - tlm.score_ids([1u64])).abs() < 0.0001f32
+    assert (many[3] - tlm.score_ids([2u64, 2, 1])).abs() < 0.0001f32
+    assert (many[4] - tlm.score_ids([1u64, 2, 2])).abs() < 0.0001f32
     assert (lp - (-3.218876f32)).abs() < 0.001f32
 }
 

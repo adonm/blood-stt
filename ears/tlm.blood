@@ -886,12 +886,13 @@ pub fn Tlm.open(path: str) -> Tlm needs { std.sys.Fs } fails { ears.tensors.Wron
     Tlm.parse(b)?
 }
 
-/// Scores a token sequence `ids` by computing sum_i log P(ids[i] | BOS, ids[0..i]).
-pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 {
-    if ids.len() == 0 { return 0.0 }
+/// Log-probability of the pieces `ids` after the start of a sentence.
+pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 { tlm.score_many([ids.to_vec()])[0] }
+
+/// The same for several at once. What they start with in common is worked out only once: the hypotheses of a
+/// beam search differ by a word or two.
+pub fn Tlm.score_many(tlm: Tlm, seqs: [Vec<u64>]) -> Vec<f32> {
     let c = tlm.cfg
-    let n_eval = if ids.len() + 1 > c.max_seq_len { c.max_seq_len - 1 } else { ids.len() }
-    let t = n_eval + 1
     let d = c.d
     let nh = c.n_heads
     let nkv = c.n_kv
@@ -901,14 +902,39 @@ pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 {
     let rep = nh / nkv
     let scale = 1.0f32 / dh.to_f32().sqrt()
 
-    // Embed [BOS (= vocab), ids[0..n_eval]]
-    let x = Vec.filled<f32>(t * d, 0.0)
-    tlm.emb.row(c.vocab, mut x[0..d])
-    for i in 0..n_eval {
-        let tok = if ids[i] <= c.vocab { ids[i] } else { 0 }
-        tlm.emb.row(tok, mut x[(i + 1) * d..(i + 2) * d])
+    // A row for each start: the piece it ends with, and the rows it is made of from the first to itself.
+    // Row 0 is the start of a sentence (= vocab).
+    let toks: Vec<u64> = [c.vocab]
+    let paths: Vec<Vec<u64>> = [[0u64].to_vec()]
+    let known = Map.new<u64, u64>()
+    // of each of `seqs`: the row its first pieces stop at, then the piece that comes next
+    let asked = Vec.with_capacity<Vec<(u64, u64)>>(seqs.len())
+    for ids in seqs {
+        let n = if ids.len() + 1 > c.max_seq_len { c.max_seq_len - 1 } else { ids.len() }
+        let ask = Vec.with_capacity<(u64, u64)>(n)
+        let row: u64 = 0
+        for i in 0..n {
+            let tok = if ids[i] <= c.vocab { ids[i] } else { 0 }
+            ask.push((row, tok))
+            // nothing is asked after the last piece
+            if i + 1 == n { break }
+            let key = row * (c.vocab + 1) + tok
+            row = known.get(key) catch { _ => {
+                let r = toks.len()
+                let path = paths[row].clone()
+                path.push(r)
+                paths.push(path)
+                toks.push(tok)
+                known.insert(key, r)
+                r
+            } }
+        }
+        asked.push(ask)
     }
+    let t = toks.len()
 
+    let x = Vec.filled<f32>(t * d, 0.0)
+    for i in 0..t { tlm.emb.row(toks[i], mut x[i * d..(i + 1) * d]) }
     let h = Vec.filled<f32>(t * d, 0.0)
     let y = Vec.filled<f32>(t * d, 0.0)
     let sc = Vec.filled<f32>(t, 0.0)
@@ -919,20 +945,22 @@ pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 {
         let k = b.k.forward(h, t)
         let v = b.v.forward(h, t)
         for i in 0..t {
-            let cs = tlm.cos[i * half..(i + 1) * half]
-            let sn = tlm.sin[i * half..(i + 1) * half]
+            let at = paths[i].len() - 1
+            let cs = tlm.cos[at * half..(at + 1) * half]
+            let sn = tlm.sin[at * half..(at + 1) * half]
             for hh in 0..nh { apply_rope(mut q[i * d + hh * dh..i * d + (hh + 1) * dh], cs, sn) }
             for hh in 0..nkv { apply_rope(mut k[i * kvd + hh * dh..i * kvd + (hh + 1) * dh], cs, sn) }
         }
-        // Causal GQA attention
+        // Causal GQA attention: each row looks at those it is made of
         for i in 0..t {
-            let nj = i + 1
+            let path = paths[i][0..]
+            let nj = path.len()
             for hh in 0..nh {
                 let kh = hh / rep
                 let qoff = i * d + hh * dh
                 let m: f32 = -1000000000.0
                 for j in 0..nj {
-                    let koff = j * kvd + kh * dh
+                    let koff = path[j] * kvd + kh * dh
                     let s = ears.num.dot(q[qoff..qoff + dh], k[koff..koff + dh]) * scale
                     sc[j] = s
                     if s > m { m = s }
@@ -948,7 +976,7 @@ pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 {
                 for z in 0..dh { y[yoff + z] = 0.0 }
                 for j in 0..nj {
                     let w = sc[j] * inv_den
-                    let voff = j * kvd + kh * dh
+                    let voff = path[j] * kvd + kh * dh
                     for z in 0..dh { y[yoff + z] += w * v[voff + z] }
                 }
             }
@@ -970,17 +998,17 @@ pub fn Tlm.score_ids(tlm: Tlm, ids: [u64]) -> f32 {
         for i in 0..t * d { x[i] += dn[i] }
     }
 
-    // Score only positions 0..n_eval (predicting ids[0..n_eval])
-    for i in 0..n_eval { rmsnorm6(x[i * d..(i + 1) * d], tlm.final_norm, mut h[i * d..(i + 1) * d]) }
-    let logits = tlm.emb.forward(h[0..n_eval * d], n_eval)
+    for i in 0..t { rmsnorm6(x[i * d..(i + 1) * d], tlm.final_norm, mut h[i * d..(i + 1) * d]) }
+    let logits = tlm.emb.forward(h, t)
     let v1 = c.vocab + 1
-    let total: f32 = 0.0
-    for i in 0..n_eval {
-        log_softmax(mut logits[i * v1..(i + 1) * v1])
-        let tok = if ids[i] <= c.vocab { ids[i] } else { 0 }
-        total += logits[i * v1 + tok]
+    for i in 0..t { log_softmax(mut logits[i * v1..(i + 1) * v1]) }
+    let out = Vec.with_capacity<f32>(seqs.len())
+    for ask in asked {
+        let total: f32 = 0.0
+        for (row, tok) in ask { total += logits[row * v1 + tok] }
+        out.push(total)
     }
-    total
+    out
 }
 
 /// Scores plain text `text` using SentencePiece tokenizer `spm`, returning `(log_prob_sum, token_count)`.

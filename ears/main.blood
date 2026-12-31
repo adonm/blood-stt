@@ -221,7 +221,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         std.sys.Process.exit(if ok { 0 } else { 1 })
     }
     if a.len() != 3 && !(a.len() == 4 && a[3].starts_with("who=")) {
-        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector> [who=<model>]\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] [rms=-20] [offsets=0,427,853] [beam=8] [lm=<model.tlm1[.gz]> lm_spm=<spm.model> [lm_weight=0.25] [lm_bonus=0.5]] <wav>...")
+        std.sys.Stdio.eprintln("blood-stt <recognizer> <voice detector> <language detector> [who=<model>]\nblood-stt file <recognizer> <voice detector> [language=fr] [who=<model>] [rms=-20] [offsets=0,427,853] [hotwords=Ada,Lovelace] [beam=8] [lm=<model.tlm> lm_spm=<spm.model> [lm_weight=0.25] [lm_bonus=0.5]] <wav>...")
         std.sys.Process.exit(2)
     }
     let (m, guesser) = try { provide { std.tasks.PoolTasks, ears.par.Few(4), ears.card.Cards.No } { load(a)? } } catch { e => {
@@ -311,7 +311,20 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
     let spm: Vec<ears.tlm.Spm> = []
     let lm_weight: f32 = 0.25
     let lm_bonus: f32 = 0.5
+    // once the model has it, there is no need for a second one here
+    let given = false
+    let beam: u64 = 1
+    let hotwords = Vec.new<str>()
     for f in a[2..] {
+        if f.starts_with("hotwords=") {
+            hotwords.clear()
+            let list = f.replace("hotwords=", "")
+            for part in list.split(",") {
+                let t = part.trim()
+                if !t.is_empty() { hotwords.push(t) }
+            }
+            continue
+        }
         if f.starts_with("language=") {
             code = f.replace("language=", "")
             continue
@@ -341,7 +354,9 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
             let v = f.replace("beam=", "")
             let n = std.num.parse_f64(v) catch { _ => fail ears.tensors.Wrong { why: "$f: beam must be a positive integer" } }
             if n < 1.0 { fail ears.tensors.Wrong { why: "$f: beam must be at least 1" } }
-            m.set_beam(n.to_u64())
+            beam = n.to_u64()
+            if beam > 1 && !m.has_beam() { fail ears.tensors.Wrong { why: "$f: only the Parakeet models with a CTC head have a beam" } }
+            m.set_beam(beam)
             continue
         }
         if f.starts_with("lm=") {
@@ -362,8 +377,18 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
             lm_bonus = (std.num.parse_f64(v) catch { _ => fail ears.tensors.Wrong { why: "$f: lm_bonus must be a number" } }).to_f32()
             continue
         }
-        if lm.len() > 0 && spm.len() == 0 { fail ears.tensors.Wrong { why: "lm= requires lm_spm=<spm.model>" } }
-        if lm.len() > 0 && spm.len() > 0 { m.set_lm(lm[0].clone(), spm[0].clone(), lm_weight, lm_bonus) }
+        // rather than do as if they were not there
+        if hotwords.len() > 0 {
+            if !m.has_hotwords() { fail ears.tensors.Wrong { why: "hotwords= is for the Parakeet and Cohere models" } }
+            if beam > 1 || offsets.len() > 1 || who.len() > 0 { fail ears.tensors.Wrong { why: "hotwords= does not go with beam=, offsets= or who=" } }
+        }
+        if lm.len() > 0 {
+            let l = lm.pop() catch { _ => continue }
+            let s = spm.pop() catch { _ => fail ears.tensors.Wrong { why: "lm= requires lm_spm=<spm.model>" } }
+            m.set_lm(l, s, lm_weight, lm_bonus)
+            given = true
+        }
+        if given && beam == 1 && offsets.len() <= 1 { fail ears.tensors.Wrong { why: "lm= needs beam=8, or offsets=0,427,853" } }
         let raw = ears.voice.sound(f)?
         let x = if use_rms { ears.voice.normalize_rms(raw, rms_db) } else { raw }
         if who.len() > 0 {
@@ -375,9 +400,9 @@ fn files(a: [str]) needs { ears.card.Cards, std.sys.Fs, std.sys.Stdio, std.tasks
         }
         let words = if offsets.len() <= 1 {
             let shifted = if offsets.len() == 1 && offsets[0] > 0 { ears.voice.pad_front(x, offsets[0]) } else { x }
-            m.words(shifted, code)?
-        } else if lm.len() > 0 {
-            m.voted_lm(x, code, offsets, lm[0], spm[0], lm_weight)?
+            if hotwords.is_empty() { m.words(shifted, code)? } else { m.words_biased(shifted, code, hotwords)? }
+        } else if given {
+            m.voted_lm(x, code, offsets)?
         } else {
             m.voted(x, code, offsets)?
         }
