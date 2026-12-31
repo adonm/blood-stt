@@ -717,7 +717,7 @@ pub fn window() -> Vec<f32> {
 /// The model of the GGUF file whose bytes are `b`.
 pub fn Fast.load(g: ears.gguf.Gguf, b: [u8]) -> Fast needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
     let head = g.word("stt.parakeet.head_kind", "")
-    if head != "tdt" && head != "rnnt" && head != "ctc" { fail ears.tensors.Wrong { why: "model file: not a parakeet head known here" } }
+    if head != "tdt" && head != "rnnt" && head != "ctc" { fail ears.tensors.Wrong { why: "model file: not a head of Parakeet known here" } }
     let ear = Ear.load(g, b, "stt.parakeet.encoder")?
     let d = ear.d
     let blank = g.setting("tokenizer.ggml.blank_token_id", 1, 1 << 20)?
@@ -726,7 +726,8 @@ pub fn Fast.load(g: ears.gguf.Gguf, b: [u8]) -> Fast needs { ears.card.Cards, st
     for p in g.pieces { pieces.push(if p == "<unk>" { "'" } else if p.starts_with("<|") { "" } else { p.clone() }) }
     while pieces.len() < blank { pieces.push("") }
     if head == "ctc" {
-        let ctc = g.linear(b, "ctc.out", blank + 1, d)?
+        // the published files say "head.ctc"
+        let ctc = g.linear(b, if g.has("head.ctc.weight") { "head.ctc" } else { "ctc.out" }, blank + 1, d)?
         return Fast {
             ear,
             to_joint: Vec.new(),
