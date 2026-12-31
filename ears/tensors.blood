@@ -12,6 +12,7 @@ pub struct Tensors {
     pub text: Map<str, str>,
     t: Map<str, Tensor>,
     pub pieces: Vec<str>,
+    isa: ears.cpu.Isa,
 }
 
 /// Where a weight's numbers are in the file.
@@ -111,7 +112,7 @@ pub fn Tensors.parse(move file: Vec<u8>) -> Tensors fails { Wrong } {
     }
     let pieces = Vec.new<str>()
     for _ in 0..r.word(file)? { pieces.push(r.text(file)?) }
-    Tensors { file, cfg, text, t, pieces }
+    Tensors { file, cfg, text, t, pieces, isa: ears.linear.detect_isa() }
 }
 
 fn read_tensor(b: [u8], mut r: Reader, mixed: bool) -> Tensor fails { Wrong } {
@@ -248,11 +249,11 @@ pub fn Tensors.linear_named(w: Tensors, name: str, bias: str, n: u64, kk: u64) -
     let f = w.file[0..]
     let g = t.group
     if t.bits > 0 && t.row == kk && g % 32 == 0 {
-        let q = ears.linear.Quant.from_rows(t.rows, kk, g, t.bits == 4, f[t.at..t.at + t.rows * kk * t.bits / 8], t.scale)
+        let q = ears.linear.Quant.from_rows(t.rows, kk, g, t.bits == 4, f[t.at..t.at + t.rows * kk * t.bits / 8], t.scale).with_isa(w.isa)
         return ears.linear.Linear { w: .Int(q), b }
     }
     if t.bits > 0 && t.row == kk && g % 16 == 0 {
-        let q = ears.linear.Quant.new(t.rows, kk, g, t.bits == 4, { j: u64, p: u64 => code(t, f, j, p) }, { j: u64, c: u64 => t.scale[j * (kk / g) + c] })
+        let q = ears.linear.Quant.new(t.rows, kk, g, t.bits == 4, { j: u64, p: u64 => code(t, f, j, p) }, { j: u64, c: u64 => t.scale[j * (kk / g) + c] }).with_isa(w.isa)
         return ears.linear.Linear { w: .Int(q), b }
     }
     ears.linear.Linear { w: .F32(ears.linear.Packed.from_rows(w.all(name)?, t.rows, kk)), b }
@@ -291,7 +292,7 @@ pub fn Tensors.conv(w: Tensors, k: str, cout: u64, cin: u64) -> ears.linear.Line
     let b = w.vec("$k.bias", cout)?
     let f = w.file[0..]
     if t.bits > 0 && t.row == kk && t.group == kk && kk % 16 == 0 {
-        let q = ears.linear.Quant.new(cout, kk, kk, t.bits == 4, { j: u64, p: u64 => code(t, f, j, (p % cin) * 9 + p / cin) }, { j: u64, c: u64 => t.scale[j] })
+        let q = ears.linear.Quant.new(cout, kk, kk, t.bits == 4, { j: u64, p: u64 => code(t, f, j, (p % cin) * 9 + p / cin) }, { j: u64, c: u64 => t.scale[j] }).with_isa(w.isa)
         return ears.linear.Linear { w: .Int(q), b }
     }
     let v = Vec.with_capacity<f32>(cout * kk)

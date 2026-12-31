@@ -56,9 +56,12 @@ test "integer weights give what the plain loops give" {
                 let scales = some(mut seed, n * 2, 0.01)
                 let bias = some(mut seed, n, 1.0)
                 let x = some(mut seed, m * k, 3.0)
-                let w = ears.linear.Quant.new(n, k, g, small, { j: u64, p: u64 => codes[j * k + p] }, { j: u64, c: u64 => scales[j * 2 + c] })
-                let l = ears.linear.Linear { w: .Int(w), b: bias.clone() }
-                assert same(l.here(x, m), plain_int(x, m, k, g, codes, scales, n, bias))
+                let want = plain_int(x, m, k, g, codes, scales, n, bias)
+                for isa in [ears.cpu.Isa.Avx2, ears.cpu.Isa.Vnni, ears.cpu.Isa.Sdot] {
+                    let w = ears.linear.Quant.new(n, k, g, small, { j: u64, p: u64 => codes[j * k + p] }, { j: u64, c: u64 => scales[j * 2 + c] }).with_isa(isa)
+                    let l = ears.linear.Linear { w: .Int(w), b: bias.clone() }
+                    assert same(l.here(x, m), want)
+                }
             }
         }
     }
