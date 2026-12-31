@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # build.sh        out/blood-stt for this computer's processor
 # build.sh any    out/blood-stt for any 64-bit Intel or AMD processor since about 2015 (AVX2), slower on recent ones
+# build.sh avx512 the same for those with all of the AVX-512 of Ice Lake: Intel servers since 2021, AMD since Zen 4
 #
 # Blood picks the processor when it builds: the program does not choose its code as it starts.
 set -e
@@ -10,6 +11,9 @@ vnni=false
 sdot=false
 if [ "$1" = any ]; then
     export BLOOD_CPU=x86-64-v3
+elif [ "$1" = avx512 ]; then
+    export BLOOD_CPU=icelake-client
+    vnni=true
 else
     export BLOOD_CPU=${BLOOD_CPU:-native}
     if [ "$BLOOD_CPU" = native ] && grep -qw avx512_vnni /proc/cpuinfo 2>/dev/null; then vnni=true; fi

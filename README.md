@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/numbers.webp" width="100%" alt="5 engines, one program and no Python to install. 1.7 MB for the whole program on a Mac, the models are files of yours. 168 ms to write 11.8 s of voice TinyASR, processor only. 4 to 7× less memory than the originals in Python.">
+  <img src="assets/readme/numbers.webp" width="100%" alt="5 engines, one program and no Python to install. 1.7 MB for the whole program on a Mac, the models are files of yours. 165 ms to write 11.8 s of voice TinyASR, processor only. 4 to 7× less memory than the originals in Python.">
 </p>
 
 <a id="five-engines"></a>
@@ -57,44 +57,46 @@
 </h2>
 
 <p align="center">
-  <img src="assets/readme/origin.webp" width="100%" alt="TinyASR: 168 ms and 142 MB, its original 270 ms and 114 MB; Parakeet v3: 610 ms and 1,407 MB, its original 923 ms and 5,881 MB; Whisper small: 766 ms and 561 MB, its original 2,222 ms and 2,648 MB; Canary 1B v2: 972 ms and 1,502 MB, its original 2,992 ms and 10,763 MB; Cohere Nano: 410 ms and 754 MB, its original 956 ms and 3,858 MB.">
+  <img src="assets/readme/origin.webp" width="100%" alt="TinyASR: 165 ms and 142 MB, its original 270 ms and 122 MB; Parakeet v3: 681 ms and 1,404 MB, its original 982 ms and 6,505 MB; Whisper small: 1,139 ms and 534 MB, its original 3,148 ms and 1,957 MB; Canary 1B v2: 1,235 ms and 1,499 MB, its original 3,558 ms and 11,102 MB; Cohere Nano: 462 ms and 776 MB, its original 1,135 ms and 3,888 MB.">
 </p>
 
 | Engine | Numbers of | 11.8 s of voice | 58.8 s of voice | Memory | French, % | Spanish, % | English, % |
 | --- | --- | --: | --: | --: | --: | --: | --: |
-| **TinyASR**, here | its own file | 168&nbsp;ms | 473&nbsp;ms | 142&nbsp;MB | 8.4 | 4.4 | 8.6 |
-| tinyasr, in Rust | its own file | 270&nbsp;ms | 1,306&nbsp;ms | 114&nbsp;MB | 8.4 | 4.4 | 8.6 |
-| **Parakeet v3**, here | 8&nbsp;bits | 610&nbsp;ms | 2,218&nbsp;ms | 1,407&nbsp;MB | 4.6 | 2.8 | 5.0 |
-| NVIDIA NeMo | 32&nbsp;bits | 923&nbsp;ms | 4,352&nbsp;ms | 5,881&nbsp;MB | 4.5 | 3.0 | 5.5 |
-| **Whisper small**, here | 4&nbsp;bits | 766&nbsp;ms | 2,704&nbsp;ms | 561&nbsp;MB | 14.9 | 5.8 | 6.9 |
-| openai-whisper | 32&nbsp;bits | 2,222&nbsp;ms | 11,014&nbsp;ms | 2,648&nbsp;MB | 14.6 | 5.3 | 6.1 |
-| **Canary 1B v2**, here | 4&nbsp;bits | 972&nbsp;ms | 3,163&nbsp;ms | 1,502&nbsp;MB | 4.9 | 3.5 | 5.1 |
-| NVIDIA NeMo | 32&nbsp;bits | 2,992&nbsp;ms | 22,084&nbsp;ms | 10,763&nbsp;MB | 4.5 | 2.6 | 5.0 |
-| **Cohere Transcribe 2 Nano**, here | 4&nbsp;bits | 410&nbsp;ms | 1,362&nbsp;ms | 754&nbsp;MB | 4.5 | 2.7 | 4.5 |
-| transformers | 32&nbsp;bits | 956&nbsp;ms | 4,373&nbsp;ms | 3,858&nbsp;MB | 4.8 | 2.8 | 4.4 |
-| **Whisper large-v3-turbo**, here | 4&nbsp;bits | 1,971&nbsp;ms | 8,287&nbsp;ms | 1,432&nbsp;MB | 6.6 | 3.7 | 5.3 |
-| openai-whisper | 32&nbsp;bits | 7,086&nbsp;ms | 22,351&nbsp;ms | 8,434&nbsp;MB | 6.2 | 2.4 | 4.9 |
+| **TinyASR**, here | its own file | 165&nbsp;ms | 527&nbsp;ms | 142&nbsp;MB | 8.3 | 4.3 | 9.0 |
+| tinyasr, in Rust | its own file | 270&nbsp;ms | 1,470&nbsp;ms | 122&nbsp;MB | 8.6 | 4.3 | 8.6 |
+| **Parakeet v3**, here | 8&nbsp;bits | 681&nbsp;ms | 2,715&nbsp;ms | 1,404&nbsp;MB | 4.6 | 2.9 | 5.0 |
+| NVIDIA NeMo | 32&nbsp;bits | 982&nbsp;ms | 5,007&nbsp;ms | 6,505&nbsp;MB | 4.5 | 3.0 | 5.5 |
+| **Whisper small**, here | 4&nbsp;bits | 1,139&nbsp;ms | 3,342&nbsp;ms | 534&nbsp;MB | 14.7 | 5.8 | 6.9 |
+| openai-whisper | 32&nbsp;bits | 3,148&nbsp;ms | 13,198&nbsp;ms | 1,957&nbsp;MB | 14.6 | 5.3 | 6.1 |
+| **Canary 1B v2**, here | 4&nbsp;bits | 1,235&nbsp;ms | 3,870&nbsp;ms | 1,499&nbsp;MB | 4.5 | 3.5 | 5.1 |
+| NVIDIA NeMo | 32&nbsp;bits | 3,558&nbsp;ms | 32,181&nbsp;ms | 11,102&nbsp;MB | 4.5 | 2.6 | 5.0 |
+| **Cohere Transcribe 2 Nano**, here | 4&nbsp;bits | 462&nbsp;ms | 1,633&nbsp;ms | 776&nbsp;MB | 4.4 | 2.8 | 4.5 |
+| transformers | 32&nbsp;bits | 1,135&nbsp;ms | 5,175&nbsp;ms | 3,888&nbsp;MB | 4.8 | 2.8 | 4.4 |
+| **Whisper large-v3-turbo**, here | 4&nbsp;bits | 2,458&nbsp;ms | 9,604&nbsp;ms | 1,430&nbsp;MB | 6.6 | 2.9 | 5.3 |
+| openai-whisper | 32&nbsp;bits | 9,216&nbsp;ms | 36,382&nbsp;ms | 5,212&nbsp;MB | 6.2 | 2.4 | 4.9 |
 
-These are the times to write each file once the model is loaded, median of several, on a Linux server with four threads and no graphics card. The last three columns are the words wrong in 100, from 138 people reading aloud, from [FLEURS](https://huggingface.co/datasets/google/fleurs): 43 in French, 40 in Spanish, 55 in English.
+These are the times to write each file once the model is loaded, with version 0.1.1 built for the processor it runs on. All the engines took turns on the same Linux server, with four threads and no graphics card, on 31 December 2026: median of six, in three turns. The last three columns are the words wrong in 100, from 138 people reading aloud, from [FLEURS](https://huggingface.co/datasets/google/fleurs): 43 in French, 40 in Spanish, 55 in English. Those of the originals in Python were counted on 27 December.
 
-**The comparison is not of equal numbers.** Files here are packed to 4 or 8 bits, while NeMo, openai-whisper and transformers compute with 32 bits on a processor. That explains part of the time and most of the memory. TinyASR is the exact one: both read the same file, in the same way (four readings kept). The original programs are also made for research and for graphics cards, where they do much better than here.
+**The ready-made Linux program.** `install.sh` picks one of two. With all of the AVX-512 of recent processors it is as fast as here: 173&nbsp;ms and 517&nbsp;ms for TinyASR. The other one runs on any processor with AVX2, and takes longer: 274&nbsp;ms and 861&nbsp;ms.
+
+**The comparison is not of equal numbers.** Files here are packed to 4 or 8 bits, while NeMo, openai-whisper and transformers compute with 32 bits on a processor. That explains part of the time and most of the memory. TinyASR is the exact one: both read the same file, in the same way (four readings kept). Here it also hears whispers, which changes a few words. The original programs are also made for research and for graphics cards, where they do much better than here.
 
 **The same file, another engine.** [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) 0.6 is the fast engine of those who publish most of these files.
 
 | Engine | Numbers of | Starts in | 11.8 s of voice | 58.8 s of voice | Memory at most |
 | --- | --- | --: | --: | --: | --: |
-| **Cohere Transcribe 2 Nano**, here | 4&nbsp;bits | 413&nbsp;ms | 410&nbsp;ms | 1,362&nbsp;ms | 754&nbsp;MB |
-| transcribe.cpp | the same file | 38&nbsp;ms | 567&nbsp;ms | 3,279&nbsp;ms | 670&nbsp;MB |
-| **Parakeet v3**, here | 8&nbsp;bits | 253&nbsp;ms | 610&nbsp;ms | 2,218&nbsp;ms | 1,407&nbsp;MB |
-| transcribe.cpp | the same file | 326&nbsp;ms | 978&nbsp;ms | 5,823&nbsp;ms | 1,378&nbsp;MB |
-| **Parakeet Ultra**, here | 4&nbsp;bits | 254&nbsp;ms | 493&nbsp;ms | 1,898&nbsp;ms | 994&nbsp;MB |
-| transcribe.cpp | the same file | 285&nbsp;ms | 610&nbsp;ms | 3,737&nbsp;ms | 1,123&nbsp;MB |
-| **Canary 1B v2**, here | 4&nbsp;bits | 460&nbsp;ms | 972&nbsp;ms | 3,163&nbsp;ms | 1,502&nbsp;MB |
-| transcribe.cpp | the same file | 353&nbsp;ms | 1,002&nbsp;ms | 5,420&nbsp;ms | 2,000&nbsp;MB |
-| **Whisper small**, here | 4&nbsp;bits | 347&nbsp;ms | 766&nbsp;ms | 2,704&nbsp;ms | 561&nbsp;MB |
-| transcribe.cpp | the same file | 39&nbsp;ms | 1,755&nbsp;ms | 7,052&nbsp;ms | 332&nbsp;MB |
-| **Whisper large-v3-turbo**, here | 4&nbsp;bits | 702&nbsp;ms | 1,971&nbsp;ms | 8,287&nbsp;ms | 1,432&nbsp;MB |
-| transcribe.cpp | the same file | 43&nbsp;ms | 6,942&nbsp;ms | 14,362&nbsp;ms | 673&nbsp;MB |
+| **Cohere Transcribe 2 Nano**, here | 4&nbsp;bits | 635&nbsp;ms | 462&nbsp;ms | 1,633&nbsp;ms | 776&nbsp;MB |
+| transcribe.cpp | the same file | 39&nbsp;ms | 586&nbsp;ms | 3,408&nbsp;ms | 770&nbsp;MB |
+| **Parakeet v3**, here | 8&nbsp;bits | 668&nbsp;ms | 681&nbsp;ms | 2,715&nbsp;ms | 1,404&nbsp;MB |
+| transcribe.cpp | the same file | 273&nbsp;ms | 892&nbsp;ms | 4,975&nbsp;ms | 1,466&nbsp;MB |
+| **Parakeet Ultra**, here | 4&nbsp;bits | 480&nbsp;ms | 617&nbsp;ms | 2,111&nbsp;ms | 993&nbsp;MB |
+| transcribe.cpp | the same file | 257&nbsp;ms | 671&nbsp;ms | 3,887&nbsp;ms | 1,211&nbsp;MB |
+| **Canary 1B v2**, here | 4&nbsp;bits | 845&nbsp;ms | 1,235&nbsp;ms | 3,870&nbsp;ms | 1,499&nbsp;MB |
+| transcribe.cpp | the same file | 281&nbsp;ms | 1,128&nbsp;ms | 6,659&nbsp;ms | 2,080&nbsp;MB |
+| **Whisper small**, here | 4&nbsp;bits | 378&nbsp;ms | 1,139&nbsp;ms | 3,342&nbsp;ms | 534&nbsp;MB |
+| transcribe.cpp | the same file | 38&nbsp;ms | 2,272&nbsp;ms | 9,370&nbsp;ms | 406&nbsp;MB |
+| **Whisper large-v3-turbo**, here | 4&nbsp;bits | 985&nbsp;ms | 2,458&nbsp;ms | 9,604&nbsp;ms | 1,430&nbsp;MB |
+| transcribe.cpp | the same file | 38&nbsp;ms | 8,531&nbsp;ms | 18,688&nbsp;ms | 750&nbsp;MB |
 
 Same file on each line, same four threads, no graphics card: only the engine changes. Its words wrong were not counted. transcribe.cpp opens a model faster, since it reads the file where it lies, and it runs many more models. It also uses more graphics cards, where it can be ahead. It was measured as its own package [transcribe-cpp](https://pypi.org/project/transcribe-cpp/) ships it.
 
@@ -105,10 +107,10 @@ Same file on each line, same four threads, no graphics card: only the engine cha
 
 | File |  | 11.8 s of voice | 58.8 s of voice |
 | --- | --- | --: | --: |
-| `ggml-base-q5_1.bin` | here | 244&nbsp;ms | 790&nbsp;ms |
-|  | whisper.cpp 1.8 | 1,192&nbsp;ms | 4,263&nbsp;ms |
-| `ggml-small-q8_0.bin` | here | 771&nbsp;ms | 2,424&nbsp;ms |
-|  | whisper.cpp 1.8 | 3,309&nbsp;ms | 12,202&nbsp;ms |
+| `ggml-base-q5_1.bin` | here | 293&nbsp;ms | 877&nbsp;ms |
+|  | whisper.cpp 1.8 | 1,359&nbsp;ms | 5,236&nbsp;ms |
+| `ggml-small-q8_0.bin` | here | 1,112&nbsp;ms | 3,221&nbsp;ms |
+|  | whisper.cpp 1.8 | 4,180&nbsp;ms | 15,889&nbsp;ms |
 
 Times are for the text once the model is loaded. Most of the gap on short voices comes from one choice: whisper.cpp always computes 30 seconds of sound, as Whisper was taught, while blood-stt stops one second after the voice. whisper.cpp also runs on many graphics cards and systems where blood-stt does not. It was measured as its Python package [pywhispercpp](https://github.com/absadiki/pywhispercpp) ships it, which was faster here than a build of our own.
 
@@ -158,19 +160,19 @@ The same Mac, this time in normal use and not at rest, on 27 December: median of
 </h2>
 
 <p align="center">
-  <img src="assets/readme/long.webp" width="100%" alt="Forty minutes of voice in 4.9 seconds, with Whisper base.en on a Mac mini M4. Here 4.9 s and 3.14 words wrong in 100, whisper.blood 9.8 s and 3.41.">
+  <img src="assets/readme/long.webp" width="100%" alt="Forty minutes of voice in 4.9 seconds, with Whisper base.en on a Mac mini M4. 1.0 s for one recording of 8 minutes, 3.14 words wrong in 100, 325 MB of memory at most.">
 </p>
 
-On the graphics card of a Mac, a recording is cut where nobody speaks, and 24 pieces are written at the same time. The idea comes from [whisper.blood](https://github.com/Heman10x-NGU/whisper.blood), another Whisper in Blood; the code here is our own.
+On the graphics card of a Mac, a recording is cut where nobody speaks, and 24 pieces are written at the same time.
 
-| Whisper base.en, on a Mac mini M4 | Here | whisper.blood |
-| --- | --: | --: |
-| Five recordings, 40 minutes in all | **4.89&nbsp;s** | 9.77&nbsp;s |
-| One of them, about 8 minutes | 0.93 to 1.00&nbsp;s | 1.86 to 2.04&nbsp;s |
-| Words wrong, of 6,825 | 3.14&nbsp;% | 3.41&nbsp;% |
-| Memory at most | 325&nbsp;MB | **304&nbsp;MB** |
+| Whisper base.en, on a Mac mini M4 | |
+| --- | --: |
+| Five recordings, 40 minutes in all | 4.89&nbsp;s |
+| One of them, about 8 minutes | 0.93 to 1.00&nbsp;s |
+| Words wrong, of 6,825 | 3.14&nbsp;% |
+| Memory at most | 325&nbsp;MB |
 
-Both read the same file, `ggml-base.en.bin`, on the same Mac, on 30 December 2026. Each recording had a program of its own, from its start to its text; median of three. The voices are five readers of [LibriSpeech](https://www.openslr.org/12), in English. The very first start after a program is put on a Mac takes longer, 2.1&nbsp;s here. This is for apps that take the engine in, as `bench/mac.blood` does: the `blood-stt` command stays on the processor.
+The file is `ggml-base.en.bin`, and the day 30 December 2026. Each recording had a program of its own, from its start to its text; median of three. The voices are five readers of [LibriSpeech](https://www.openslr.org/12), in English. The very first start after a program is put on a Mac takes longer, 2.1&nbsp;s here. This is for apps that take the engine in, as `bench/mac.blood` does: the `blood-stt` command stays on the processor.
 
 <a id="between-them"></a>
 
@@ -184,26 +186,26 @@ Both read the same file, `ggml-base.en.bin`, on the same Mac, on 30 December 202
 </h2>
 
 <p align="center">
-  <img src="assets/readme/between.webp" width="100%" alt="Words wrong in 100, French, Spanish and English. TinyASR: 8.4, 4.4, 8.6; Cohere Transcribe 2 Nano: 4.5, 2.7, 4.5; Parakeet v3: 5.3, 3.2, 5.0; Parakeet Ultra: 5.3, 2.5, 4.5; Parakeet v2: not its language, not its language, 5.1; Canary 1B v2: 4.9, 3.5, 5.1; Whisper large-v3-turbo: 6.6, 3.7, 5.3; Whisper medium: 8.7, 3.7, 4.6; Whisper small: 14.9, 5.8, 6.9; Whisper base: 31.5, 10.6, 10.1.">
+  <img src="assets/readme/between.webp" width="100%" alt="Words wrong in 100, French, Spanish and English. TinyASR: 8.3, 4.3, 9.0; Cohere Transcribe 2 Nano: 4.4, 2.8, 4.5; Parakeet v3: 4.8, 3.3, 5.1; Parakeet Ultra: 5.3, 2.7, 4.4; Parakeet v2: not its language, not its language, 5.2; Canary 1B v2: 4.5, 3.5, 5.1; Whisper large-v3-turbo: 6.6, 2.9, 5.3; Whisper medium: 8.7, 3.7, 4.6; Whisper small: 14.7, 5.8, 6.9; Whisper base: 27.2, 10.9, 10.2.">
 </p>
 
 | Model | File | Starts in | 11.8 s of voice | 58.8 s of voice | Memory | French, % | Spanish, % | English, % |
 | --- | --: | --: | --: | --: | --: | --: | --: | --: |
-| **TinyASR** | 37&nbsp;MB | 93&nbsp;ms | 168&nbsp;ms | 473&nbsp;ms | 142&nbsp;MB | 8.4 | 4.4 | 8.6 |
-| Cohere Transcribe 2 Nano | 335&nbsp;MB | 413&nbsp;ms | 410&nbsp;ms | 1,362&nbsp;ms | 754&nbsp;MB | 4.5 | 2.7 | 4.5 |
-| Parakeet v3 | 485&nbsp;MB | 269&nbsp;ms | 527&nbsp;ms | 2,536&nbsp;ms | 994&nbsp;MB | 5.3 | 3.2 | 5.0 |
-| Parakeet v3 (8 bits) | 740&nbsp;MB | 253&nbsp;ms | 610&nbsp;ms | 2,218&nbsp;ms | 1,407&nbsp;MB | 4.6 | 2.8 | 5.0 |
-| Parakeet Ultra | 486&nbsp;MB | 254&nbsp;ms | 493&nbsp;ms | 1,898&nbsp;ms | 994&nbsp;MB | 5.3 | 2.5 | 4.5 |
-| Parakeet v2 | 475&nbsp;MB | 211&nbsp;ms | 468&nbsp;ms | 2,072&nbsp;ms | 961&nbsp;MB | – | – | 5.1 |
-| Canary 1B v2 | 735&nbsp;MB | 460&nbsp;ms | 972&nbsp;ms | 3,163&nbsp;ms | 1,502&nbsp;MB | 4.9 | 3.5 | 5.1 |
-| Whisper large-v3-turbo | 536&nbsp;MB | 702&nbsp;ms | 1,971&nbsp;ms | 8,287&nbsp;ms | 1,432&nbsp;MB | 6.6 | 3.7 | 5.3 |
-| Whisper medium | 504&nbsp;MB | 605&nbsp;ms | 2,800&nbsp;ms | 8,107&nbsp;ms | 1,450&nbsp;MB | 8.7 | 3.7 | 4.6 |
-| Whisper small | 172&nbsp;MB | 347&nbsp;ms | 766&nbsp;ms | 2,704&nbsp;ms | 561&nbsp;MB | 14.9 | 5.8 | 6.9 |
-| Whisper base | 59&nbsp;MB | 186&nbsp;ms | 240&nbsp;ms | 814&nbsp;ms | 238&nbsp;MB | 31.5 | 10.6 | 10.1 |
+| **TinyASR** | 37&nbsp;MB | 54&nbsp;ms | 165&nbsp;ms | 527&nbsp;ms | 142&nbsp;MB | 8.3 | 4.3 | 9.0 |
+| Cohere Transcribe 2 Nano | 335&nbsp;MB | 635&nbsp;ms | 462&nbsp;ms | 1,633&nbsp;ms | 776&nbsp;MB | 4.4 | 2.8 | 4.5 |
+| Parakeet v3 | 485&nbsp;MB | 478&nbsp;ms | 674&nbsp;ms | 3,410&nbsp;ms | 993&nbsp;MB | 4.8 | 3.3 | 5.1 |
+| Parakeet v3 (8 bits) | 740&nbsp;MB | 668&nbsp;ms | 681&nbsp;ms | 2,715&nbsp;ms | 1,404&nbsp;MB | 4.6 | 2.9 | 5.0 |
+| Parakeet Ultra | 486&nbsp;MB | 480&nbsp;ms | 617&nbsp;ms | 2,111&nbsp;ms | 993&nbsp;MB | 5.3 | 2.7 | 4.4 |
+| Parakeet v2 | 475&nbsp;MB | 465&nbsp;ms | 572&nbsp;ms | 2,400&nbsp;ms | 960&nbsp;MB | – | – | 5.2 |
+| Canary 1B v2 | 735&nbsp;MB | 845&nbsp;ms | 1,235&nbsp;ms | 3,870&nbsp;ms | 1,499&nbsp;MB | 4.5 | 3.5 | 5.1 |
+| Whisper large-v3-turbo | 536&nbsp;MB | 985&nbsp;ms | 2,458&nbsp;ms | 9,604&nbsp;ms | 1,430&nbsp;MB | 6.6 | 2.9 | 5.3 |
+| Whisper medium | 504&nbsp;MB | 798&nbsp;ms | 3,420&nbsp;ms | 9,537&nbsp;ms | 1,355&nbsp;MB | 8.7 | 3.7 | 4.6 |
+| Whisper small | 172&nbsp;MB | 378&nbsp;ms | 1,139&nbsp;ms | 3,342&nbsp;ms | 534&nbsp;MB | 14.7 | 5.8 | 6.9 |
+| Whisper base | 59&nbsp;MB | 286&nbsp;ms | 315&nbsp;ms | 935&nbsp;ms | 236&nbsp;MB | 27.2 | 10.9 | 10.2 |
 
 **Which one?** TinyASR to begin with: its files are nine times smaller than Cohere Transcribe, it shows words while you speak and needs little memory. Cohere Transcribe when each word counts and the language is one of its 14, which leave Russian out. Parakeet v3 or Ultra for the same care in 25 European languages, Russian among them. Whisper for a language that the others do not know. Canary when the language is always known.
 
-Voices, machine and threads are the same as above. "Starts in" is the time to open the model, its file already in the memory of the system. For English, TinyASR has 6.4 % of words wrong with its `en-ru-uk` file, 8.6 % with `en-es-it-pt`, the one of this table.
+Voices, machine and threads are the same as above. "Starts in" is the time to open the model, its file already in the memory of the system. For English, TinyASR has 6.7 % of words wrong with its `en-ru-uk` file, 9.0 % with `en-es-it-pt`, the one of this table.
 
 <a id="while-you-speak"></a>
 
@@ -220,11 +222,41 @@ Voices, machine and threads are the same as above. "Starts in" is the time to op
   <img src="assets/readme/live.webp" width="100%" alt="A voice and the words TinyASR wrote, each where it appeared: A well-rounded athlete the tiger can climb, though not well, swim, leave great distances, and pull with five times the force of a strong human.">
 </p>
 
-On twelve French voices heard at the speed of speech, a word is shown 0.61 seconds after it was said on average, and 3.3 letters in 100 change after they were shown. The original, in Rust: 0.65 seconds and 4.1 letters.
+On twelve French voices heard at the speed of speech, a word is shown 0.63 seconds after it was said on average, and 3.2 letters in 100 change after they were shown. The original, in Rust, is level: 0.62 seconds and 3.5 letters.
 
 **When only the end counts.** A dictation app often shows the text once the key is released. `Voice.silent` in `ears/voice.blood` writes ahead while the person speaks, so that little is left to do. On a Mac mini M4, with TinyASR on the processor and four sentences, the text is there 57 to 110&nbsp;ms after the last sound when the key goes up on the last word, and 0 to 22&nbsp;ms when it goes up 0.3&nbsp;s later. It was 81 to 164 and 60 to 170&nbsp;ms before. A voice whose words are shown on the way now ends in the same manner, without hearing its last sentence once more.
 
 The other engines read whole sentences. They work live too, but listen again to the sentence each time, which costs far more.
+
+<a id="who-says-what"></a>
+
+<br />
+
+<h2 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/heading-who-dark.webp">
+    <img src="assets/readme/heading-who.webp" width="310" alt="Who says what">
+  </picture>
+</h2>
+
+<p align="center">
+  <img src="assets/readme/who.webp" width="100%" alt="Who says what, up to eight people, in a recording or live. The right number of people in 60 of 61 phone calls in French and in 3 of 3 meetings in English. Words wrong in 100 with TinyASR: 8.7 in a whisper, 7.0 in the same voices aloud.">
+</p>
+
+With one more file (107 MB), each line begins with who speaks, up to eight people, whatever the engine:
+
+```sh
+curl -LO https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/main/Nemotron-3-Diarization.q8_0.gguf
+out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz who=Nemotron-3-Diarization.q8_0.gguf meeting.wav
+
+Speaker 1: Shall we start?
+Speaker 2: Yes, I am ready.
+```
+
+It also works live: give the program `who=<model>` after its three files, and `lines` come as soon as a second person has spoken for a second.
+Somebody new is named one to three seconds after they begin.
+
+It knows voices apart, not names. When two people talk at once, both are noticed, but about four words in ten are lost.
 
 <a id="where-it-loses"></a>
 
@@ -238,12 +270,12 @@ The other engines read whole sentences. They work live too, but listen again to 
 </h2>
 
 <p align="center">
-  <img src="assets/readme/losses.webp" width="100%" alt="Memory of Whisper on a Mac: Here 325 MB, whisper.blood 304 MB. TinyASR in French: TinyASR 8.4, Parakeet v3 5.3. Memory of TinyASR: Here 142 MB, tinyasr, in Rust 114 MB. Opening a model: Here 413 ms, transcribe.cpp 38 ms.">
+  <img src="assets/readme/losses.webp" width="100%" alt="Whispers, words wrong in 100: whispered 8.7, aloud 7.0. TinyASR in French: TinyASR 8.3, Parakeet v3 4.8. Memory of TinyASR: Here 142 MB, tinyasr, in Rust 122 MB. Opening a model: Here 635 ms, transcribe.cpp 39 ms.">
 </p>
 
 - **One system well tried.** That is Linux. Programs for Windows and for the Mac are made from Linux; the Mac one was measured on a single Mac, the Windows one tried under Wine only.
 - **Languages.** The words wrong were counted in French, Spanish and English only. Whisper base and small make many mistakes in French.
-- **Whisper on long voices.** On the processor, large-v3-turbo needs 8.3 s for a minute of voice, where Parakeet v3 needs 2.5 s.
+- **Whisper on long voices.** On the processor, large-v3-turbo needs 9.6 s for a minute of voice, where Parakeet v3 needs 3.4 s.
 - **Whispers.** They are heard, with a few more mistakes: TinyASR gets 8.7 words wrong in 100 in 164 whispered English sentences, 7.0 in the same voices speaking aloud ([Expresso](https://huggingface.co/datasets/ylacombe/expresso) and [EARS](https://github.com/facebookresearch/ears_dataset), as gathered in [whisperedAudio](https://huggingface.co/datasets/Malfaro43/whisperedAudio-benchmark)). In a loud street it is far worse.
 - **Clean voices.** FLEURS is people reading aloud in quiet rooms. Expect more mistakes with noise, or several people at once.
 
@@ -271,6 +303,7 @@ To build it yourself, you need [Blood](https://github.com/anomalyco/blood) 0.0.2
 ```sh
 ./build.sh          # for this computer's processor
 ./build.sh any      # for any 64-bit Intel or AMD processor since about 2015, slower on recent ones
+./build.sh avx512   # for those with all of the AVX-512 of Ice Lake
 ```
 
 Fetch the voice detector and a model, here TinyASR's French and German:
@@ -293,21 +326,6 @@ The other engines work the same way, with another file. `language=` is only need
 curl -fLO https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf
 out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz voice.wav
 ```
-
-**Who says what.** With one more file (107 MB), each line begins with who speaks, up to eight people, whatever the engine:
-
-```sh
-curl -LO https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/main/Nemotron-3-Diarization.q8_0.gguf
-out/blood-stt file parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz who=Nemotron-3-Diarization.q8_0.gguf meeting.wav
-
-Speaker 1: Shall we start?
-Speaker 2: Yes, I am ready.
-```
-
-It also works live: give the program `who=<model>` after its three files, and `lines` come as soon as a second person has spoken for a second.
-Somebody new is named one to three seconds after they begin.
-
-It knows voices apart, not names. When two people talk at once, both are noticed, but about four words in ten are lost.
 
 | Engine | Files it reads | Where they are |
 | --- | --- | --- |
