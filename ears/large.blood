@@ -32,6 +32,12 @@ pub struct Large {
     /// The language to write ("fr"), or "" for the model to tell. Parakeet always tells by itself; Canary
     /// never does, and must be given it.
     pub language: str,
+    /// CTC prefix beam width for Parakeet CTC models (1 = greedy).
+    pub beam: u64,
+    /// Optional ternary language model for rescoring CTC beams.
+    lm: Vec<ears.tlm.Tlm>,
+    spm: Vec<ears.tlm.Spm>,
+    lm_weight: f32,
 }
 
 /// The model in the file `path` (GGUF, or a `ggml-<model>.bin` of whisper.cpp), whichever it is, and the voice detector. The file is looked at
@@ -55,7 +61,7 @@ fn opened(path: str, vad: [u8], card: bool) -> Large needs { ears.card.Cards, st
     // taken out rather than matched, which would copy it all
     let vad = parts[0].vad.pop() catch { _ => fail ears.tensors.Wrong { why: parts[0].wrong.clone() } }
     let kind = parts[1].kind.pop() catch { _ => fail ears.tensors.Wrong { why: "$path: ${parts[1].wrong}" } }
-    Large { kind, vad: [vad], language: "" }
+    Large { kind, vad: [vad], language: "", beam: 1, lm: Vec.new(), spm: Vec.new(), lm_weight: 0.25 }
 }
 
 struct Read { kind: Vec<Kind>, vad: Vec<ears.vad.Vad>, wrong: str }
@@ -95,6 +101,16 @@ fn Large.makes_up(m: Large) -> bool { !(m.kind is .Fast(_)) }
 
 /// Must `language` be given?
 pub fn Large.must_be_told(m: Large) -> bool { m.kind is .Canary(_) }
+
+/// Sets the CTC prefix beam width when this model is a Parakeet CTC model.
+pub fn Large.set_beam(mut m: Large, beam: u64) { m.beam = beam }
+
+/// Attaches a ternary language model and SentencePiece tokenizer for CTC beam rescoring.
+pub fn Large.set_lm(mut m: Large, lm: ears.tlm.Tlm, spm: ears.tlm.Spm, weight: f32) {
+    m.lm = [lm.clone()]
+    m.spm = [spm.clone()]
+    m.lm_weight = weight
+}
 
 /// What is said in `x` (16 kHz), in any of the model's languages.
 pub fn Large.words(m: Large, x: [f32]) -> str needs { ears.card.Cards, std.tasks.Tasks } { m.heard(x).words }
@@ -161,15 +177,15 @@ fn Large.said(m: Large, x: [f32], speech: [bool]) -> Vec<ears.text.Word> needs {
 /// The words from frame `a` to `b`.
 fn Large.piece(m: Large, x: [f32], a: u64, b: u64, last: u64) -> Vec<ears.text.Word> needs { ears.card.Cards, std.tasks.Tasks } {
     // the model is used where it is: a `let` of it would copy it all
-    if m.kind is .Fast(f) { timed(f, x, a, b, last) } else { m.written(x, a, b) }
+    if m.kind is .Fast(f) { timed(f, m.beam, m.lm, m.spm, m.lm_weight, x, a, b, last) } else { m.written(x, a, b) }
 }
 
 /// With a model that says when. A word belongs where it starts.
-fn timed(m: ears.fast.Fast, x: [f32], a: u64, b: u64, last: u64) -> Vec<ears.text.Word> needs { ears.card.Cards, std.tasks.Tasks } {
+fn timed(m: ears.fast.Fast, beam: u64, lm: [ears.tlm.Tlm], spm: [ears.tlm.Spm], lm_weight: f32, x: [f32], a: u64, b: u64, last: u64) -> Vec<ears.text.Word> needs { ears.card.Cards, std.tasks.Tasks } {
     let to = std.num.min(b + AFTER, x.len() / FRAME)
     let sound = Vec.filled<f32>(HUSH * FRAME, 0.0)
     ears.num.append(mut sound, x[a * FRAME..to * FRAME])
-    let heard = m.hear(sound)
+    let heard = m.hear_beam_lm(sound, beam, lm, spm, lm_weight)
     for i in 0..heard.len() { heard[i].frame = std.num.max(a + heard[i].frame * 2, HUSH) - HUSH }
     let out: Vec<ears.text.Word> = []
     for w in ears.text.all_words(m.pieces, heard, 0.0) {
